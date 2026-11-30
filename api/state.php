@@ -9,6 +9,7 @@ require_once __DIR__ . '/prepaid-services.php';
 require_once __DIR__ . '/product-commission.php';
 require_once __DIR__ . '/service-campaigns.php';
 require_once __DIR__ . '/service-campaign-reprice.php';
+require_once __DIR__ . '/friend-discount.php';
 
 verify_same_origin();
 $user = require_auth();
@@ -673,8 +674,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-    if (($user['role'] ?? '') !== 'admin') json_response(['ok' => false, 'message' => 'Зөвхөн админ дахин тооцно.'], 403);
     $previewRequest = request_payload();
+    if (($previewRequest['action'] ?? '') === 'friendDiscountPreview') {
+        try {
+            $plan = friend_discount_plan(load_all_sections($pdo, ['customers', 'discounts', '_serviceSettings']), $previewRequest, $user, friend_discount_day());
+            json_response(['ok' => true, 'rows' => $plan['rows'], 'choices' => $plan['choices'], 'token' => $plan['token']]);
+        } catch (DomainException $error) {
+            json_response(['ok' => false, 'message' => $error->getMessage()], 422);
+        }
+    }
+    if (($user['role'] ?? '') !== 'admin') json_response(['ok' => false, 'message' => 'Зөвхөн админ дахин тооцно.'], 403);
     if (($previewRequest['action'] ?? '') === 'temporaryRepairBackup') {
         try {
             $case = (string)($previewRequest['case'] ?? '');
@@ -725,6 +734,7 @@ $clientScopeRevision = filter_var($payload['scopeRevision'] ?? null, FILTER_VALI
 $clientSectionRevisions = is_array($payload['sectionRevisions'] ?? null) ? $payload['sectionRevisions'] : null;
 $operationId = trim((string)($payload['operationId'] ?? ''));
 $repriceRequest = $payload['temporaryRepair'] ?? null;
+$friendRequest = $payload['friendDiscount'] ?? null;
 $hasEntityMutations = count(is_array($customerMutations['profiles'] ?? null) ? $customerMutations['profiles'] : []) > 0
     || count(is_array($customerMutations['groups'] ?? null) ? $customerMutations['groups'] : []) > 0;
 if ($repriceRequest !== null) {
@@ -733,6 +743,10 @@ if ($repriceRequest !== null) {
         || $operationId === '' || !empty($payload['allowBulkRemoval']) || !empty($payload['bulkCustomerImport'])) {
         json_response(['ok' => false, 'message' => 'Дахин тооцох үйлдлийг тусад нь илгээнэ үү.'], 422);
     }
+}
+if ($friendRequest !== null && (!is_array($friendRequest) || $repriceRequest !== null || $sections !== [] || $hasEntityMutations
+    || !$partial || $clientSectionRevisions !== [] || $operationId === '' || !empty($payload['allowBulkRemoval']) || !empty($payload['bulkCustomerImport']))) {
+    json_response(['ok' => false, 'message' => 'Найзын хөнгөлөлтийг тусдаа баталгаажуулна уу.'], 422);
 }
 if ($operationId !== '' && preg_match('/^[A-Za-z0-9._:-]{12,190}$/', $operationId) !== 1) {
     json_response(['ok' => false, 'message' => 'Үйлдлийн дугаар буруу байна.'], 422);
@@ -744,7 +758,7 @@ if ($operationId !== '' && preg_match('/^[A-Za-z0-9._:-]{12,190}$/', $operationI
 if (
     !is_array($sections)
     || (count($sections) > 0 && array_is_list($sections))
-    || (count($sections) === 0 && !$hasEntityMutations && $repriceRequest === null)
+    || (count($sections) === 0 && !$hasEntityMutations && $repriceRequest === null && $friendRequest === null)
 ) {
     json_response(['ok' => false, 'message' => 'Өгөгдлийн бүтэц буруу байна.'], 422);
 }
@@ -859,11 +873,26 @@ try {
     $loadKeys = $partial
         ? array_values(array_unique(array_merge(array_keys($sections), $mutationKeys, ['generalSettings', '_serviceSettings', 'discounts'])))
         : [];
-    if ($repriceRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
+    if ($repriceRequest !== null || $friendRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
     if (in_array($repriceRequest['case'] ?? '', ['6', '7'], true)) $loadKeys[] = 'customerGroups';
     $currentSections = load_all_sections($pdo, $loadKeys);
     $verifiedCampaignTargets = [];
     $verifiedHistoricalCorrection = null;
+    if ($friendRequest !== null) {
+        $day = friend_discount_day();
+        $plan = friend_discount_plan($currentSections, $friendRequest, $user, $day);
+        if ($plan['token'] === '' || !hash_equals($plan['token'], (string)($friendRequest['token'] ?? ''))) {
+            throw new DomainException('Үйлчилгээ эсвэл үнэ өөрчлөгдсөн байна. Тооцоог дахин шалгана уу.');
+        }
+        [$sections['customers'], $verifiedCampaignTargets] = friend_discount_apply($currentSections['customers'], $plan);
+        $customerMutations = ['profiles' => array_map(static fn($target) => ['id' => $target[0]], $verifiedCampaignTargets)];
+        $sections['audit'] = [[
+            'id' => $plan['visitId'], 'title' => 'friend_discount_applied',
+            'createdAt' => (new DateTimeImmutable('now', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d H:i:s'),
+            'meta' => ($user['username'] ?? '') . ' • ' . $plan['salon'] . ' • ' . $day . ' • '
+                . implode(', ', array_map(static fn($target) => implode(' / ', $target), $verifiedCampaignTargets)),
+        ]];
+    }
     if ($repriceRequest !== null) {
         $code = (string)($repriceRequest['code'] ?? '');
         $expectedCode = (string)($currentSections['generalSettings']['deleteCode'] ?? '1989');
@@ -961,7 +990,7 @@ try {
         && ($payload['allowBulkRemoval'] ?? false) === true
         && trim((string)($payload['removalReason'] ?? '')) !== '';
     if (!$allowProtectedOverride) assert_operational_lock($currentSections, $sections, $verifiedHistoricalCorrection);
-    if ($repriceRequest === null && array_key_exists('customers', $sections) && is_array($sections['customers'])) {
+    if ($repriceRequest === null && $friendRequest === null && array_key_exists('customers', $sections) && is_array($sections['customers'])) {
         $queueNormalization = daily_queue_normalize_customers($sections['customers']);
         $sections['customers'] = $queueNormalization['customers'];
     }

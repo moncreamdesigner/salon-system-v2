@@ -260,7 +260,7 @@ function temporary_loan_payment_correction_plan(array $sections, array $request)
     return [$ci, $si, $changes, $preview, $meta];
 }
 
-function service_campaign_reprice_plan(array $sections, array $request, string $cutoff, bool $useRequestedDate = false, bool $allowPendingPrepaid = false): array
+function service_campaign_reprice_plan(array $sections, array $request, string $cutoff, bool $useRequestedDate = false, bool $allowPendingPrepaid = false, bool $allowNoCampaign = false): array
 {
     $customerId = (string)($request['customerId'] ?? '');
     $serviceId = (string)($request['serviceId'] ?? '');
@@ -320,6 +320,7 @@ function service_campaign_reprice_plan(array $sections, array $request, string $
     }
     usort($eligible, static fn($a, $b) => (float)$b['percent'] <=> (float)$a['percent'] ?: strcmp((string)$a['id'], (string)$b['id']));
     $campaign = $eligible[0] ?? null;
+    if (!$campaign && $allowNoCampaign) return [$ci, $si, [], []];
     if (!$campaign) throw new DomainException('Энэ өдөр, салбар, үйлчилгээнд тохирох хадгалсан хямдрал алга.');
     $base = (float)($service['basePrice'] ?? 0);
     if ($base <= 0) throw new DomainException('Үйлчилгээний анхны үндсэн үнэ байхгүй байна.');

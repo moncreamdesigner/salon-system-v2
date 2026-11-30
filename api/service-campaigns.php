@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/friend-discount.php';
 
 function assert_service_campaign_contracts(array $current, array $incoming, array $verifiedTargets = []): void
 {
@@ -21,12 +22,22 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
             $previous = $old[(string)($customer['id'] ?? '')][(string)($item['id'] ?? '')] ?? null;
             if ($previous) {
                 if (in_array([(string)($customer['id'] ?? ''), (string)($item['id'] ?? '')], $verifiedTargets, true)) continue;
-                foreach (['campaignDiscountAmount', 'campaignDiscount', 'serviceCommissionBasisVersion'] as $key) {
+                foreach (['campaignDiscountAmount', 'campaignDiscount', 'serviceCommissionBasisVersion', 'friendVisitId'] as $key) {
                     if (($item[$key] ?? null) != ($previous[$key] ?? null)) throw new DomainException('Өмнө бүртгэсэн үйлчилгээний хямдралын нөхцөлийг автоматаар солих боломжгүй.');
+                }
+                if (!empty($previous['friendVisitId'])) {
+                    $paid = static fn(array $row): float => array_sum(array_map(static fn($p) =>
+                        is_array($p) && empty($p['deleted']) && empty($p['deletedAt']) && empty($p['reversedAt'])
+                        ? (float)($p['amount'] ?? $p['paidAmount'] ?? 0) : 0.0, (array)($row['payments'] ?? [])));
+                    $paidNow = $paid($item);
+                    if ($paidNow > $paid($previous) && $paidNow > friend_discount_service_total($item) + 0.01) {
+                        throw new DomainException('Хөнгөлөлтийн дараах төлөх дүн өөрчлөгдсөн байна. Хуудсаа сэргээгээд төлбөрийг шалгана уу.');
+                    }
                 }
                 continue;
             }
             $snapshot = $item['campaignDiscount'] ?? null;
+            if (!empty($item['friendVisitId']) || ($snapshot['id'] ?? '') === 'friend-visit') throw new DomainException('Найзын хөнгөлөлтийг хамтын ирэлтээр баталгаажуулна уу.');
             if (!$snapshot) {
                 if ((float)($item['campaignDiscountAmount'] ?? 0) !== 0.0 || !empty($item['serviceCommissionBasisVersion'])) throw new DomainException('Үйлчилгээний хямдралын бүртгэл буруу байна.');
                 continue;

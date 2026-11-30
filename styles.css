@@ -5183,6 +5183,12 @@ input[type="date"].input {
   display: none;
 }
 
+.custom-select-menu button.custom-select-action-divider {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+}
+
 .custom-select-menu button {
   width: 100%;
   min-height: 32px;
@@ -7880,6 +7886,36 @@ td.empty-state {
 .inline-payment-extra.show {
   display: grid;
 }
+
+.friend-discount-fields {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.friend-discount-phones,
+.friend-discount-actions,
+.friend-discount-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.friend-discount-phones .input { width: min(152px, 100%); }
+.friend-discount-add { flex: 0 0 auto; }
+.friend-discount-choices[hidden],
+.friend-discount-quote[hidden] { display: none; }
+.friend-discount-quote { max-width: 600px; }
+.friend-discount-quote > div {
+  display: flex;
+  gap: 6px 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+.friend-discount-quote > div,
+.friend-discount-message { font-size: var(--input-text-size); }
 
 .inline-payment-extra label {
   display: grid;

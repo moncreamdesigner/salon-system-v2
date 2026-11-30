@@ -8849,7 +8849,8 @@ function renderDiscountSettings() {
   }
   const list = document.getElementById("discountList");
   if (!list) return;
-  list.innerHTML = [...state.discounts].sort((a, b) => `${b.startDate}${b.id}`.localeCompare(`${a.startDate}${a.id}`)).map(discount => `
+  list.innerHTML = `<tr><td><strong>Найзын хөнгөлөлт</strong></td><td>10%</td><td>Байнгын</td><td>Бүх өдөр</td><td>Бүх салбар</td><td>Нэг удаа, курс · 3+ хүн хамт</td><td>—</td></tr>`
+    + [...state.discounts].sort((a, b) => `${b.startDate}${b.id}`.localeCompare(`${a.startDate}${a.id}`)).map(discount => `
     <tr>
       <td><strong>${discount.name}</strong></td>
       <td>${discount.percent}%</td>
@@ -11696,7 +11697,7 @@ function renderServicePaymentSummary(item, paid, historyIndex) {
   return `
     <div class="profile-payment-summary">
       <span>Үндсэн үнэ <strong>${money(basePrice)}</strong></span>
-      ${item.campaignDiscountAmount ? `<span class="payment-discount">${Number(item.campaignDiscount?.percent || 0)}% хямдрал <strong>−${money(item.campaignDiscountAmount)}</strong></span>` : ""}
+      ${item.campaignDiscountAmount ? `<span class="payment-discount">${item.campaignDiscount?.id === "friend-visit" ? "Найзын 10%" : item.friendVisitId ? `${htmlSafe(item.campaignDiscount?.name || "Зарласан хямдрал")} ${Number(item.campaignDiscount?.percent || 0)}%` : `${Number(item.campaignDiscount?.percent || 0)}% хямдрал`} <strong>−${money(item.campaignDiscountAmount)}</strong></span>` : ""}
       ${item.productDiscountAmount ? `<span class="payment-discount">Барааны хямдрал <strong>−${money(item.productDiscountAmount)}</strong></span>` : ""}
       ${extras.masterStaffFee ? `<span>Мастер массажист <strong>${money(extras.masterStaffFee)}</strong></span>` : ""}
       ${extras.vipRoomFee ? `<span>Вип өрөө <strong>${money(extras.vipRoomFee)}</strong></span>` : ""}
@@ -11848,11 +11849,12 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
   const bonus = groupBonusInfo(customerGroup(customer));
   const bonusAlreadyUsed = (item.payments || []).some(payment => Number(payment.bonusAmount || 0) > 0);
   const availableBonus = bonusAlreadyUsed ? 0 : Math.max(0, Math.min(Number(bonus?.balance || 0), Math.floor(serviceTotalAmount(item) * 0.5), amount));
-  const selectedMethod = "card";
+  const selectedMethod = item.friendVisitId ? "" : "card";
   const creditBalance = amount > 0 ? customerCreditBalance(customer) : 0;
   const transferInfo = courseTransferInfo(item);
   const allowCreditTransfer = item.kind === "course" && transferInfo.unusedVisits > 0 && transferInfo.paid > 0 && !item.transferClosed;
   const allowSalary = customer?.type === "Ажилтан";
+  const allowFriendDiscount = friendDiscountVisible(item, amount);
   return `
     <form class="inline-payment-form" data-history-index="${historyIndex}">
       <div class="inline-payment-grid">
@@ -11872,13 +11874,172 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
           <input class="input inline-payment-date" type="date" value="${todayText()}" required>
         </label>
         <label class="inline-payment-method-field">Төлбөрийн арга
-          <select class="input inline-payment-method">${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}</select>
+          <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
         </label>
-        <button class="primary-btn inline-payment-submit" type="submit" ${amount <= 0 && !allowCreditTransfer ? "disabled" : ""}>Хадгалах</button>
+        <button class="primary-btn inline-payment-submit" type="submit" ${!selectedMethod || (amount <= 0 && !allowCreditTransfer) ? "disabled" : ""}>Хадгалах</button>
       </div>
       ${renderPaymentMethodExtra(selectedMethod, item, customer)}
+      ${allowFriendDiscount ? `<div class="friend-discount-fields hidden">
+        <div class="friend-discount-phones">${friendDiscountPhoneInput(1)}${friendDiscountPhoneInput(2)}
+          <button class="secondary-btn friend-discount-add" type="button" aria-label="Хүн нэмэх">+</button>
+        </div>
+        <div class="friend-discount-choices" hidden></div>
+        <div class="friend-discount-quote" hidden></div>
+        <div class="friend-discount-actions"><button class="secondary-btn friend-discount-check" type="button">Тооцоог шалгах</button>
+          <span class="friend-discount-message" role="status"></span>
+        </div>
+      </div>` : ""}
     </form>
   `;
+}
+
+function friendDiscountVisible(item, balance) {
+  return ["single", "course"].includes(item.kind) && item.id && item.date === todayText() && balance > 0
+    && !(item.payments || []).length && !item.prepaid && !item.deleted && !item.deletedAt && !item.friendVisitId
+    && !item.transferClosed && !item.courseClosedWithoutTransfer
+    && (activeAccount.role !== "salon" || item.salon === activeAccount.salon);
+}
+
+function friendDiscountPhoneInput(index) {
+  return `<input class="input friend-discount-phone" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="Хамт ирсэн хүн ${index}" placeholder="Утасны дугаар ${index}">`;
+}
+
+let friendDiscountSaving = false;
+
+function bindFriendDiscount(form, method, customer, item) {
+  const fields = form.querySelector(".friend-discount-fields");
+  if (!fields) return;
+  const phonesBox = fields.querySelector(".friend-discount-phones");
+  const add = fields.querySelector(".friend-discount-add");
+  const button = fields.querySelector(".friend-discount-check");
+  const message = fields.querySelector(".friend-discount-message");
+  const choicesBox = fields.querySelector(".friend-discount-choices");
+  const quote = fields.querySelector(".friend-discount-quote");
+  let token = "";
+  let busy = false;
+  let generation = 0;
+  const invalidate = (clearChoices = false) => {
+    generation += 1;
+    token = "";
+    button.textContent = "Тооцоог шалгах";
+    quote.hidden = true;
+    if (clearChoices) {
+      choicesBox.replaceChildren();
+      choicesBox.hidden = true;
+    }
+    message.textContent = "";
+  };
+  fields.addEventListener("input", event => {
+    if (event.target.matches(".friend-discount-phone")) {
+      event.target.value = event.target.value.replace(/\D/g, "").slice(0, 8);
+      invalidate(true);
+    }
+  });
+  choicesBox.addEventListener("change", () => invalidate());
+  method.addEventListener("change", () => invalidate(true));
+  add.addEventListener("click", () => {
+    if (busy) return;
+    add.insertAdjacentHTML("beforebegin", friendDiscountPhoneInput(phonesBox.querySelectorAll("input").length + 1));
+    add.previousElementSibling.focus();
+    invalidate(true);
+  });
+  button.addEventListener("click", async () => {
+    if (busy || friendDiscountSaving || method.value !== "friend_discount") return;
+    const phones = [...phonesBox.querySelectorAll("input")].map(input => input.value).filter(Boolean);
+    const choices = Object.fromEntries([...choicesBox.querySelectorAll("select")].map(select => [select.dataset.phone, select.value]));
+    if (phones.length < 2 || phones.some(phone => !/^\d{8}$/.test(phone))) {
+      message.textContent = "Дор хаяж 2 хүний 8 оронтой дугаар оруулна уу.";
+      return;
+    }
+    if (new Set(phones).size !== phones.length || phones.includes(String(customer.phone))) {
+      message.textContent = "Үйлчлүүлэгчийн өөрийн дугаар болон давхардсан дугаар оруулахгүй.";
+      return;
+    }
+    const applying = Boolean(token);
+    const request = { customerId: customer.id, serviceId: item.id, phones, choices, token };
+    const requestGeneration = generation;
+    const inputs = [...fields.querySelectorAll("input, select, button")];
+    const selectedCustomerId = Number(customer.id);
+    busy = true;
+    if (applying) friendDiscountSaving = true;
+    inputs.forEach(input => { input.disabled = true; });
+    message.textContent = applying ? "Хадгалж байна…" : "Шалгаж байна…";
+    try {
+      if (!IS_LOCAL_RUNTIME && !await waitForServerWritesToSettle()) throw new Error("Бусад хадгалалт дуусаагүй байна.");
+      if (!form.isConnected || generation !== requestGeneration) return;
+      const result = IS_LOCAL_RUNTIME
+        ? await serverApi("friend-discount-local", { method: "POST", body: JSON.stringify({
+            request, applying, sections: { customers: state.customers, discounts: state.discounts, _serviceSettings: { data: serviceSettingsData } },
+          }) })
+        : applying
+          ? await serverApi("state.php", { method: "PUT", body: JSON.stringify({
+              data: {}, partial: true, sectionRevisions: {}, operationId: bookingOperationId(), friendDiscount: request,
+            }) })
+          : await serverApi("state.php", { method: "POST", body: JSON.stringify({ ...request, action: "friendDiscountPreview" }) });
+      if (applying) {
+        if (IS_LOCAL_RUNTIME) {
+          const touched = new Map((result.customers || []).map(row => [Number(row.id), row]));
+          state.customers = state.customers.map(row => touched.get(Number(row.id)) || row);
+          saveState(["customers"]);
+        } else {
+          applyServerSectionRevisions(result.sectionRevisions || {});
+          profileDirectoryLoadedCustomerId = 0;
+          dashboardDataCache = null;
+          performanceAnalyticsSource = null;
+          invalidatePerformanceData();
+          invalidateCustomerDerivedData();
+        }
+        if (activeView === "profile" && Number(state.selectedCustomerId) === selectedCustomerId) {
+          if (!IS_LOCAL_RUNTIME) {
+            try {
+              if (profileDirectoryLoading) await profileDirectoryLoading;
+              await loadProfileDirectory(selectedCustomerId);
+            } catch {
+              showToast("Хөнгөлөлт хадгалагдсан. Төлбөр авахын өмнө хуудсаа сэргээнэ үү.", "error");
+              return;
+            }
+          }
+          const refreshed = selectedCustomer()?.serviceHistory?.find(service => String(service.id) === String(item.id));
+          if (refreshed) refreshed.paymentFormOpen = true;
+          renderProfile();
+          renderInfoHeader(activeView);
+        }
+        showToast("Хөнгөлөлт хэрэглэгдлээ. Төлбөрийн аргаа сонгоно уу.");
+        return;
+      }
+      if (!form.isConnected || generation !== requestGeneration) return;
+      const unresolved = result.choices || [];
+      quote.innerHTML = (result.rows || []).map(row =>
+        `<div><span>${htmlSafe(row.name)} · ${htmlSafe(row.title)}</span><span>${htmlSafe(row.discount)} · <strong>${money(row.total)}</strong></span></div>`).join("");
+      quote.hidden = !quote.innerHTML;
+      if (unresolved.length) {
+        // Keep already selected values if several companions need a choice.
+        const nextChoices = new Map(unresolved.map(row => [row.phone, row]));
+        choicesBox.querySelectorAll("label").forEach(label => {
+          const select = label.querySelector("select");
+          if (nextChoices.has(select.dataset.phone)) label.remove();
+        });
+        choicesBox.insertAdjacentHTML("beforeend", unresolved.map(row => `<label>${htmlSafe(row.name)} · Үйлчилгээ сонгох
+          <select class="input" data-phone="${htmlSafe(row.phone)}"><option value="">Сонгох</option>${row.services.map(service =>
+            `<option value="${htmlSafe(service.id)}">${htmlSafe(service.title)} · ${money(service.total)}</option>`).join("")}</select></label>`).join(""));
+        choicesBox.hidden = false;
+        message.textContent = "Үйлчилгээг сонгоод тооцоог дахин шалгана уу.";
+      } else {
+        choicesBox.hidden = true;
+        token = result.token || "";
+        button.textContent = token ? "Хамт ирсэн — хэрэглэх" : "Тооцоог шалгах";
+        message.textContent = token ? "Бүгд хамт ирснийг шалгаад батална уу." : "";
+      }
+    } catch (error) {
+      if (!form.isConnected || generation !== requestGeneration) return;
+      invalidate();
+      message.textContent = error.message || "Хөнгөлөлтийг шалгаж чадсангүй.";
+    } finally {
+      busy = false;
+      if (applying) friendDiscountSaving = false;
+      inputs.forEach(input => { input.disabled = false; });
+    }
+  });
 }
 
 function visitStatusIcons(visit = {}) {
@@ -14548,6 +14709,7 @@ function bindInlinePaymentForms(customer) {
     const giftCardNote = form.querySelector(".inline-payment-extra-note");
     const historyIndex = Number(form.dataset.historyIndex);
     const item = customer.serviceHistory?.[historyIndex];
+    bindFriendDiscount(form, method, customer, item);
     const balance = Number(item?.balance || 0);
     let transferInfo = courseTransferInfo(item);
     const availableCustomerCredit = customerCreditBalance(customer);
@@ -14647,7 +14809,8 @@ function bindInlinePaymentForms(customer) {
       setBonusApplied(!bonusApplied);
     });
     const updatePaymentExtras = () => {
-      const value = method?.value || "card";
+      const value = method?.value ?? "card";
+      const friendMode = value === "friend_discount";
       const transferMode = value === "credit_transfer";
       const creditPaymentMode = value === "customer_credit";
       const previousPaymentMode = value === "previous_payment";
@@ -14669,13 +14832,14 @@ function bindInlinePaymentForms(customer) {
       const validCard = Boolean(card && ["fresh", "partial"].includes(giftCardStatus(card)) && Number(card.remainingAmount || 0) > 0);
       giftCardInput?.classList.toggle("gift-card-valid", validCard);
       giftCardInput?.classList.toggle("gift-card-invalid", value === "gift_card" && Boolean(giftCardInput.value.trim()) && !validCard);
-      bonusRow?.classList.toggle("hidden", transferMode || creditPaymentMode || previousPaymentMode);
+      form.querySelector(".friend-discount-fields")?.classList.toggle("hidden", !friendMode);
+      bonusRow?.classList.toggle("hidden", transferMode || creditPaymentMode || previousPaymentMode || friendMode);
       if (previousPaymentMode) setBonusApplied(false);
-      amountField?.classList.toggle("hidden", transferMode);
+      amountField?.classList.toggle("hidden", transferMode || friendMode);
       creditBalanceField?.classList.toggle("hidden", !creditPaymentMode);
       if (amountInput) {
-        amountInput.disabled = transferMode;
-        amountInput.required = !transferMode;
+        amountInput.disabled = transferMode || friendMode;
+        amountInput.required = !transferMode && !friendMode;
       }
       if (transferMode) {
         setBonusApplied(false);
@@ -14695,7 +14859,7 @@ function bindInlinePaymentForms(customer) {
           amountInput.value = moneyInputValue(maxAmount);
         }
         if (submitButton) {
-          submitButton.disabled = balance <= 0 || (creditPaymentMode && availableCustomerCredit <= 0) || (value === "gift_card" && !validCard);
+          submitButton.disabled = !value || friendMode || balance <= 0 || (creditPaymentMode && availableCustomerCredit <= 0) || (value === "gift_card" && !validCard);
           submitButton.textContent = "Хадгалах";
         }
       }
@@ -14718,6 +14882,7 @@ function bindInlinePaymentForms(customer) {
       historyItem.id = historyItem.id || entityId("svc");
       const methodSelect = form.querySelector(".inline-payment-method");
       const selectedMethodValue = methodSelect?.value || "";
+      if (!selectedMethodValue || selectedMethodValue === "friend_discount" || friendDiscountSaving) return;
       if (selectedMethodValue === "salary" && customer?.type !== "Ажилтан") {
         showToast("Цалингаас суутгах аргыг зөвхөн ажилтан хэрэглэнэ", "error");
         return;
@@ -19273,6 +19438,7 @@ function enhanceNativeSelect(select) {
     item.dataset.value = option.value;
     item.textContent = option.textContent;
     item.disabled = option.disabled;
+    if (option.hasAttribute("data-select-divider")) item.classList.add("custom-select-action-divider");
     item.classList.toggle("active", option.value === select.value);
     item.addEventListener("click", () => {
       select.value = option.value;
