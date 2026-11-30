@@ -131,70 +131,52 @@ window.EventSettings = (() => {
       void load();
     }
   }
-  function profileCard(customer) {
-    return `<section class="profile-side-card" id="profileEventCard" data-customer-id="${html(customer.id)}">
-      <div class="profile-card-title">Арга хэмжээ</div>
-      <div class="profile-event-controls"><select class="input" id="profileEventSelect" aria-label="Арга хэмжээ" disabled><option value="">–</option></select><button class="primary-btn" id="profileEventSave" type="button" disabled>Хадгалах</button></div>
-      <p class="muted-row" id="profileEventMessage" role="status" aria-live="polite"></p></section>`;
-  }
-  function bindProfile(customer) {
-    const id = String(customer.id);
-    const card = el("profileEventCard");
-    if (!card) return;
+  async function paymentEntries(customerId) {
+    const id = String(customerId);
     let draft = profileDrafts.get(id);
-    if (!draft) { draft = { selected: "", saved: "", token: "", events: [], loaded: false, dirty: false, busy: false, fetchedAt: 0 }; profileDrafts.set(id, draft); }
-    const current = () => el("profileEventCard")?.dataset.customerId === id;
-    const message = text => { if (current() && el("profileEventMessage")) el("profileEventMessage").textContent = text; };
-    const paint = () => {
-      if (!current()) return;
-      const select = el("profileEventSelect");
-      const selectable = draft.events.filter(event => !event.endDate || event.endDate >= todayText());
-      select.innerHTML = '<option value="">–</option>' + selectable.map(event => `<option value="${html(event.id)}">${html(event.name)}</option>`).join("");
-      select.value = draft.selected;
-      select.disabled = !draft.loaded || draft.busy;
-      el("profileEventSave").disabled = !draft.loaded || draft.busy || !draft.dirty;
-    };
-    const fetchMembership = async (preserveDraft = false) => {
-      if (draft.fetching) return;
-      draft.fetching = true;
-      message("Ачаалж байна…");
-      try {
-        const result = await serverApi(`events.php?customerId=${encodeURIComponent(id)}`);
-        draft.events = result.events;
-        draft.saved = result.membership.eventId;
-        draft.token = result.membership.token;
-        if (!preserveDraft && !draft.dirty) draft.selected = draft.saved;
-        draft.dirty = draft.selected !== draft.saved;
-        draft.loaded = true;
-        draft.fetchedAt = Date.now();
-        paint();
-        message("");
-      } catch (error) { message(error.message); }
-      finally { draft.fetching = false; }
-    };
-    el("profileEventSelect").addEventListener("change", event => {
-      draft.selected = event.target.value;
-      draft.dirty = draft.selected !== draft.saved;
-      el("profileEventSave").disabled = !draft.dirty;
-    });
-    el("profileEventSave").addEventListener("click", async () => {
-      if (!draft.loaded || !draft.dirty || draft.busy) return;
-      draft.busy = true; paint(); message("Хадгалж байна…");
-      try {
-        const result = await serverApi("events.php", { method: "POST", body: JSON.stringify({ action: "assign", customerId: id, eventId: draft.selected, token: draft.token }) });
-        draft.saved = draft.selected = result.membership.eventId;
-        draft.token = result.membership.token;
-        draft.dirty = false;
-        reportKey = "";
-        reportCatalogLoadedAt = 0;
-        message("");
-      } catch (error) {
-        if (error.status === 409) await fetchMembership(true);
-        message(error.message);
-      } finally { draft.busy = false; paint(); }
-    });
-    paint();
-    if (!draft.busy && !draft.dirty && (!draft.loaded || Date.now() - draft.fetchedAt > 30000)) void fetchMembership();
+    if (!draft) {
+      draft = { saved: "", token: "", events: [], busy: false, fetchedAt: 0, loading: null };
+      profileDrafts.set(id, draft);
+    }
+    if (!draft.loading && (!draft.fetchedAt || Date.now() - draft.fetchedAt > 30000)) {
+      draft.loading = (async () => {
+        try {
+          const result = await serverApi(`events.php?customerId=${encodeURIComponent(id)}`);
+          draft.events = Array.isArray(result.events) ? result.events : [];
+          draft.saved = result.membership.eventId;
+          draft.token = result.membership.token;
+          draft.fetchedAt = Date.now();
+        } finally { draft.loading = null; }
+      })();
+    }
+    if (draft.loading) await draft.loading;
+    const events = draft.events.filter(event => !event.endDate || event.endDate >= todayText());
+    return { events, selected: events.find(event => event.id === draft.saved) };
+  }
+
+  async function selectPaymentEvent(customerId, eventId) {
+    const id = String(customerId);
+    const draft = profileDrafts.get(id);
+    if (!draft?.token || draft.busy || String(selectedCustomer()?.id) !== id || draft.saved === eventId) return;
+    const event = draft.events.find(row => row.id === eventId);
+    if (eventId && !event) return;
+    const prior = draft.events.find(row => row.id === draft.saved);
+    const confirmation = !eventId ? `«${prior?.name || "Арга хэмжээ"}»-ний бүртгэлийг цуцлах уу?`
+      : prior ? `«${prior.name}»-ийн бүртгэлийг «${event.name}» болгож солих уу?`
+      : `«${event.name}» арга хэмжээнд бүртгэх үү?`;
+    if (!window.confirm(confirmation)) return;
+    draft.busy = true;
+    try {
+      const result = await serverApi("events.php", { method: "POST", body: JSON.stringify({ action: "assign", customerId: id, eventId, token: draft.token }) });
+      draft.saved = result.membership.eventId;
+      draft.token = result.membership.token;
+      reportKey = "";
+      reportCatalogLoadedAt = 0;
+      showToast(eventId ? "Арга хэмжээнд бүртгэлээ" : "Арга хэмжээний бүртгэлийг цуцаллаа");
+    } catch (error) {
+      if (error.status === 409) draft.fetchedAt = 0;
+      showToast(error.message, "error");
+    } finally { draft.busy = false; }
   }
   async function renderDashboard(force = false) {
     const panel = el("eventDashboard");
@@ -251,11 +233,11 @@ window.EventSettings = (() => {
     } finally { if (sequence === reportSequence) reportLoading = false; }
   }
   return {
-    render, profileCard, bindProfile, renderDashboard,
+    render, paymentEntries, selectPaymentEvent, renderDashboard,
     enter() { entryNeedsLoad = true; },
     get count() { return rows.length; },
     get hasPending() {
-      if (busy || [...profileDrafts.values()].some(draft => draft.busy || draft.dirty)) return true;
+      if (busy || [...profileDrafts.values()].some(draft => draft.busy)) return true;
       if (!el("eventName")) return false;
       if (!editing) return Boolean(el("eventName").value.trim() || el("eventEndDate").value);
       return el("eventName").value !== editing.name || el("eventStartDate").value !== editing.startDate || el("eventEndDate").value !== editing.endDate;

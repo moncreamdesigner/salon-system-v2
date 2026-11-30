@@ -12,6 +12,24 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 header('Cache-Control: no-store');
 
+if ($path === '/api/events.php' && $method === 'GET') {
+    header('Content-Type: application/json; charset=utf-8');
+    $events = [['id' => 'demo-event-0', 'name' => 'Болормаа доктор', 'startDate' => friend_discount_day(), 'endDate' => '']];
+    foreach (range(1, 20) as $i) $events[] = ['id' => "demo-event-$i",
+        'name' => "Туршилтын арга хэмжээ $i — кассын жижиг дэлгэц дээр бүтнээр харагдах урт нэр", 'startDate' => friend_discount_day(), 'endDate' => ''];
+    echo json_encode(['ok' => true, 'events' => $events, 'membership' => ['eventId' => '', 'token' => 'demo-token']], JSON_THROW_ON_ERROR);
+    return;
+}
+if ($path === '/api/friend-discount-history.php' && $method === 'GET') {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['ok' => true, 'hasMore' => false, 'visits' => [['date' => friend_discount_day(), 'salon' => 'Хан-Уул салбар', 'people' => [
+        ['name' => 'Жишээ А', 'title' => 'Туршилтын нэг удаагийн үйлчилгээ', 'discount' => 'Найзын хөнгөлөлт', 'percent' => 10, 'amount' => 10000],
+        ['name' => 'Жишээ Б', 'title' => 'Туршилтын 4 оролттой курс', 'discount' => 'Найзын хөнгөлөлт', 'percent' => 10, 'amount' => 50000],
+        ['name' => 'Жишээ В', 'title' => 'Туршилтын аяны курс', 'discount' => 'Жишээ аян', 'percent' => 30, 'amount' => 150000],
+    ]]]], JSON_THROW_ON_ERROR);
+    return;
+}
+
 if ($path === '/api/friend-discount-local' && $method === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     try {

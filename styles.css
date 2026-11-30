@@ -7866,6 +7866,34 @@ td.empty-state {
   right: 0;
 }
 
+.inline-payment-method-field .payment-dropdown-viewport {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  box-shadow: 0 8px 26px rgb(0 0 0 / .12);
+}
+.payment-event-entries:not([hidden]) {
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.payment-dropdown-viewport .payment-event-entry {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 6px;
+}
+.offer-tabs { margin-bottom: 16px; }
+.offer-tabs[hidden] { display: none; }
+.offer-friend-history { display: grid; gap: 10px; }
+.offer-friend-visit-heading { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+
 .inline-payment-grid .primary-btn {
   align-self: end;
   margin-left: auto;

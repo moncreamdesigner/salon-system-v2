@@ -2322,6 +2322,7 @@ const VIEW_SERVER_SECTIONS = {
   settingsPricing: ["pricePolicy", "voucherRoles", "customerTypes", "customerTypeRules"],
   settingsDiscounts: ["discounts", "customerTypes", "customerTypeRules", "generalSettings", "_serviceSettings", "salons"],
   events: ["generalSettings"],
+  friendDiscountHistory: ["generalSettings"],
   settingsHumanResources: ["staff", "assignments", "salons", "generalSettings"],
   settingsSchedule: ["salons", "holidays", "assignments", "staff", "generalSettings"],
   settingsCatalog: ["homepageSettings"],
@@ -6357,6 +6358,7 @@ function infoForView(name) {
       ["Салбар", new Set(state.discounts.flatMap(item => item.salons || [])).size]
     ]],
     events: ["АРГА ХЭМЖЭЭ", [["Нийт", window.EventSettings?.count || 0]]],
+    friendDiscountHistory: ["НАЙЗЫН ХӨНГӨЛӨЛТИЙН ТҮҮХ", []],
     settingsBonus: ["БОНУС ТОХИРГОО", [
       ["Хэрэглэгч", `${customerTypeRule("Хэрэглэгч").bonusPercent}%`],
       ["Дээд хувь", "10%"],
@@ -7754,6 +7756,7 @@ function renderActiveView(name = activeView, { force = false } = {}) {
   else if (name === "giftCards") renderGiftCards();
   else if (name === "settingsDiscounts") renderDiscountSettings();
   else if (name === "events") window.EventSettings.render();
+  else if (name === "friendDiscountHistory") renderFriendDiscountHistory();
   else if (name === "dashboard") renderDashboard();
   else if (name === "settingsHumanResources") renderHumanResources();
   else if (name === "settingsSchedule") setScheduleSection(activeScheduleSection || "holidays");
@@ -7787,6 +7790,7 @@ function renderActiveView(name = activeView, { force = false } = {}) {
 function releaseRenderedView(name) {
   const view = document.getElementById(`${name}View`);
   if (!view) return;
+  if (name === "friendDiscountHistory") resetFriendDiscountHistory();
   if (name === "customers") resetIncompleteServiceTab();
   view.querySelectorAll("tbody, .pagination").forEach(container => {
     container.innerHTML = "";
@@ -7802,6 +7806,54 @@ function releaseRenderedView(name) {
     if (container) container.innerHTML = "";
   });
   renderedViews.delete(name);
+}
+
+let friendHistoryRequest = 0;
+let friendHistoryLoaded = false;
+function resetFriendDiscountHistory() {
+  friendHistoryRequest += 1;
+  friendHistoryLoaded = false;
+}
+
+function renderFriendDiscountHistory() {
+  if (!friendHistoryLoaded && document.getElementById("friendDiscountHistoryList")) void loadFriendDiscountHistory(1);
+}
+
+async function loadFriendDiscountHistory(page) {
+  const list = document.getElementById("friendDiscountHistoryList");
+  const pagination = document.getElementById("friendDiscountHistoryPagination");
+  if (!list || !pagination || activeView !== "friendDiscountHistory") return;
+  friendHistoryLoaded = true;
+  const request = ++friendHistoryRequest;
+  const scope = JSON.stringify(activeAccount);
+  const current = () => request === friendHistoryRequest && list.isConnected
+    && activeView === "friendDiscountHistory" && scope === JSON.stringify(activeAccount);
+  list.textContent = "Найзын хөнгөлөлтийн түүх уншиж байна…";
+  pagination.replaceChildren();
+  try {
+    const result = await serverApi(`friend-discount-history.php?page=${page}`);
+    if (!current()) return;
+    list.innerHTML = (result.visits || []).map(visit => `
+      <section class="panel offer-friend-visit">
+        <div class="offer-friend-visit-heading"><strong>${htmlSafe(visit.date || "—")} · ${htmlSafe(visit.salon || "—")}</strong><span>${visit.people.length} хүн</span></div>
+        <div class="table-wrap"><table class="branch-table"><thead><tr><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Хөнгөлөлт</th><th>Хассан дүн</th></tr></thead>
+          <tbody>${visit.people.map(person => `<tr><td>${htmlSafe(person.name)}</td><td>${htmlSafe(person.title)}${person.removed ? " · Устгасан" : ""}</td>
+          <td>${htmlSafe(person.discount)} ${Number(person.percent)}%</td><td>${money(person.amount)}</td></tr>`).join("")}</tbody></table></div>
+      </section>`).join("") || '<div class="empty-state">Найзын хөнгөлөлт бүртгэгдээгүй байна.</div>';
+    if (page === 1 && !result.hasMore) return;
+    pagination.innerHTML = `<button class="secondary-btn" type="button" data-friend-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Өмнөх</button>
+      <span>${page}</span><button class="secondary-btn" type="button" data-friend-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>`;
+    pagination.querySelectorAll("button").forEach(button => button.addEventListener("click", () => void loadFriendDiscountHistory(Number(button.dataset.friendPage))));
+  } catch (error) {
+    if (!current()) return;
+    list.textContent = error.message || "Түүхийг ачаалж чадсангүй.";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "secondary-btn";
+    retry.textContent = "Дахин унших";
+    retry.addEventListener("click", () => void loadFriendDiscountHistory(page));
+    pagination.appendChild(retry);
+  }
 }
 
 function setView(name) {
@@ -7846,7 +7898,22 @@ function setView(name) {
   }
   mountOnlyView(name);
   document.querySelectorAll(".view").forEach(view => view.classList.remove("active"));
-  document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.view === name));
+  const offerViews = ["events", "friendDiscountHistory", "settingsDiscounts"];
+  document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active",
+    item.dataset.view === name || (item.dataset.view === "events" && offerViews.includes(name))));
+  const offers = document.getElementById("offerTabs");
+  if (offers) {
+    offers.hidden = !offerViews.includes(name);
+    if (!offers.hidden) offers.querySelectorAll("[data-offer-view]").forEach(tab => {
+      const selected = tab.dataset.offerView === name;
+      tab.classList.toggle("active", selected);
+      tab.setAttribute("aria-pressed", String(selected));
+      if (!tab.dataset.bound) {
+        tab.dataset.bound = "1";
+        tab.addEventListener("click", () => setView(tab.dataset.offerView));
+      }
+    });
+  }
   document.querySelectorAll(".nav-subitem").forEach(item => item.classList.toggle("active", item.dataset.view === name));
   const isSettingsView = adminViews.includes(name);
   document.getElementById("settingsToggle")?.classList.toggle("active", isSettingsView);
@@ -8212,6 +8279,10 @@ function applyActiveAccount(account = {}) {
   if (activeAccount.role === "salon" && !activeAccount.salon) activeAccount.salon = state.salons[0]?.name || "";
   if (document.getElementById("incompleteServiceTab")?.getAttribute?.("aria-selected") === "true"
     && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) resetIncompleteServiceTab();
+  if (activeView === "friendDiscountHistory" && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) {
+    resetFriendDiscountHistory();
+    renderFriendDiscountHistory();
+  }
   const avatar = document.getElementById("sidebarUserAvatar");
   const name = document.getElementById("sidebarUserName");
   const scope = document.getElementById("sidebarUserScope");
@@ -11874,7 +11945,7 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
           <input class="input inline-payment-date" type="date" value="${todayText()}" required>
         </label>
         <label class="inline-payment-method-field">Төлбөрийн арга
-          <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
+          <select class="input inline-payment-method" data-event-customer="${htmlSafe(customer?.id || "")}">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
         </label>
         <button class="primary-btn inline-payment-submit" type="submit" ${!selectedMethod || (amount <= 0 && !allowCreditTransfer) ? "disabled" : ""}>Хадгалах</button>
       </div>
@@ -13720,7 +13791,6 @@ function renderProfile() {
       <aside class="profile-side-column">
         ${renderProfileInfoPanel(customer)}
         ${renderProfileGroupPanel(customer, group, bonus)}
-        ${window.EventSettings.profileCard(customer)}
         ${renderCustomerCreditCard(customer)}
         <section class="profile-side-card profile-bonus-card">
           <div class="profile-card-title">Групп бонус</div>
@@ -13760,7 +13830,6 @@ function renderProfile() {
     renderProfile();
   });
   bindProfileInfoForm(customer);
-  window.EventSettings.bindProfile(customer);
   bindProfileServiceInlineForm(customer);
   bindPendingDiagnosisWorkForms(customer, document.getElementById("historyList"));
   document.getElementById("profileCreateGroupBtn")?.addEventListener("click", () => createCustomerGroup(customer.id));
@@ -19394,6 +19463,41 @@ function setupInlineCustomSelects(root = document) {
   });
 }
 
+function paymentDropdownPlacement(rect, naturalHeight, viewport, zoom = 1) {
+  const gap = 6, edge = 8;
+  const below = Math.max(0, viewport.height - rect.bottom - gap - edge);
+  const above = Math.max(0, rect.top - gap - edge);
+  const opensUp = naturalHeight > below && above > below;
+  const available = opensUp ? above : below;
+  const height = Math.min(naturalHeight, available);
+  const width = Math.min(Math.max(rect.width, 230 * zoom), Math.min(300 * zoom, viewport.width - edge * 2));
+  return { opensUp, height, width, left: Math.max(edge, Math.min(rect.right - width, viewport.width - edge - width)),
+    top: opensUp ? rect.top - gap - height : rect.bottom + gap };
+}
+
+function positionPaymentDropdown(wrapper) {
+  const menu = wrapper.querySelector(".payment-dropdown-viewport");
+  const toggle = wrapper.querySelector(".custom-select-trigger");
+  if (!menu || !toggle || !wrapper.classList.contains("open")) return;
+  const rect = toggle.getBoundingClientRect();
+  const viewport = { height: document.documentElement.clientHeight, width: document.documentElement.clientWidth };
+  if (rect.bottom < 0 || rect.top > viewport.height) return closeNativeDropdown(wrapper);
+  const zoom = rect.height / (toggle.offsetHeight || rect.height || 1) || 1;
+  const width = paymentDropdownPlacement(rect, 0, viewport, zoom).width;
+  menu.style.width = `${width / zoom}px`;
+  const size = paymentDropdownPlacement(rect, (menu.scrollHeight + 2) * zoom, viewport, zoom);
+  menu.style.maxHeight = `${size.height / zoom}px`;
+  menu.style.left = `${size.left / zoom}px`;
+  menu.style.top = `${size.top / zoom}px`;
+}
+
+function closeNativeDropdown(wrapper) {
+  wrapper.classList.remove("open");
+  wrapper.querySelector(".custom-select-trigger")?.setAttribute("aria-expanded", "false");
+  const menu = wrapper.querySelector(".payment-dropdown-viewport");
+  if (typeof menu?.hidePopover === "function" && menu.matches(":popover-open")) menu.hidePopover();
+}
+
 function enhanceNativeSelect(select) {
   if (!select) return;
   const optionSignature = Array.from(select.children)
@@ -19408,7 +19512,10 @@ function enhanceNativeSelect(select) {
     syncNativeSelectProxy(select);
     return;
   }
-  existingProxy?.remove();
+  if (existingProxy) {
+    closeNativeDropdown(existingProxy);
+    existingProxy.remove();
+  }
   const selectedOption = select.options[select.selectedIndex] || select.options[0];
   const wrapper = document.createElement("div");
   wrapper.className = `custom-select native-select-proxy${select.disabled ? " locked" : ""}`;
@@ -19421,6 +19528,19 @@ function enhanceNativeSelect(select) {
   `;
   const menu = wrapper.querySelector(".custom-select-menu");
   const trigger = wrapper.querySelector(".custom-select-trigger");
+  const paymentMenu = select.classList.contains("inline-payment-method");
+  const eventCustomer = select.dataset.eventCustomer;
+  let paymentEventsSequence = 0;
+  if (paymentMenu) {
+    menu.classList.add("payment-dropdown-viewport");
+    if (typeof menu.showPopover === "function") menu.setAttribute("popover", "manual");
+    wrapper.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !wrapper.classList.contains("open")) return;
+      event.preventDefault();
+      closeNativeDropdown(wrapper);
+      trigger.focus();
+    });
+  }
   trigger.disabled = select.disabled;
   const rootMenu = document.createElement("div");
   rootMenu.className = "custom-select-menu-root";
@@ -19444,8 +19564,7 @@ function enhanceNativeSelect(select) {
       select.value = option.value;
       wrapper.querySelector(".custom-select-trigger span").textContent = option.textContent;
       menu.querySelectorAll("button[data-value]").forEach(button => button.classList.toggle("active", button === item));
-      wrapper.classList.remove("open");
-      wrapper.querySelector(".custom-select-trigger").setAttribute("aria-expanded", "false");
+      closeNativeDropdown(wrapper);
       closeSubmenus();
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
@@ -19480,14 +19599,60 @@ function enhanceNativeSelect(select) {
     rootMenu.appendChild(submenuToggle);
     menu.appendChild(submenuPanel);
   });
+  if (paymentMenu) {
+    const eventEntries = document.createElement("div");
+    eventEntries.className = "payment-event-entries";
+    eventEntries.hidden = true;
+    rootMenu.appendChild(eventEntries);
+    wrapper.loadPaymentEvents = async () => {
+      if (!eventCustomer) return;
+      const sequence = ++paymentEventsSequence;
+      try {
+        const result = await window.EventSettings.paymentEntries(eventCustomer);
+        if (!wrapper.isConnected || !wrapper.classList.contains("open") || paymentEventsSequence !== sequence) return;
+        const entries = result.events.map(entry => ({ ...entry, selected: entry.id === result.selected?.id }));
+        if (result.selected) entries.push({ id: "", name: "Арга хэмжээний бүртгэл цуцлах" });
+        eventEntries.replaceChildren();
+        eventEntries.hidden = !entries.length;
+        entries.forEach(entry => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "payment-event-entry";
+          button.textContent = entry.selected ? `✓ ${entry.name}` : entry.name;
+          button.title = entry.selected ? "Бүртгэлтэй" : entry.name;
+          button.disabled = Boolean(entry.selected);
+          button.addEventListener("click", () => {
+            closeNativeDropdown(wrapper);
+            trigger.focus();
+            void window.EventSettings.selectPaymentEvent(eventCustomer, entry.id);
+          });
+          eventEntries.appendChild(button);
+        });
+        positionPaymentDropdown(wrapper);
+      } catch (error) {
+        if (wrapper.isConnected && wrapper.classList.contains("open") && paymentEventsSequence === sequence) {
+          eventEntries.hidden = false;
+          eventEntries.textContent = "Арга хэмжээг уншиж чадсангүй.";
+          positionPaymentDropdown(wrapper);
+        }
+      }
+    };
+  }
   trigger.addEventListener("click", () => {
     if (select.disabled) return;
     document.querySelectorAll(".custom-select.open").forEach(item => {
-      if (item !== wrapper) item.classList.remove("open");
+      if (item !== wrapper) closeNativeDropdown(item);
     });
-    const isOpen = wrapper.classList.toggle("open");
+    if (wrapper.classList.contains("open")) return closeNativeDropdown(wrapper);
+    wrapper.classList.add("open");
     closeSubmenus();
-    trigger.setAttribute("aria-expanded", String(isOpen));
+    trigger.setAttribute("aria-expanded", "true");
+    if (paymentMenu) {
+      menu.showPopover?.();
+      menu.scrollTop = 0;
+      positionPaymentDropdown(wrapper);
+      void wrapper.loadPaymentEvents?.();
+    }
   });
   select.classList.add("native-select-hidden");
   select.insertAdjacentElement("afterend", wrapper);
@@ -19514,10 +19679,15 @@ function enhanceNativeSelects(ids) {
     document.addEventListener("click", event => {
       document.querySelectorAll(".native-select-proxy.open, .schedule-time-proxy.open").forEach(dropdown => {
         if (dropdown.contains(event.target)) return;
-        dropdown.classList.remove("open");
-        dropdown.querySelector(".custom-select-trigger")?.setAttribute("aria-expanded", "false");
+        closeNativeDropdown(dropdown);
       });
     });
+    const reposition = event => {
+      if (event.target?.closest?.(".payment-dropdown-viewport")) return;
+      document.querySelectorAll(".inline-payment-method-field .native-select-proxy.open").forEach(positionPaymentDropdown);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, { capture: true, passive: true });
     nativeSelectCloseBound = true;
   }
 }

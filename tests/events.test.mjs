@@ -8,8 +8,9 @@ const app = read("app.js");
 const ui = read("events.js");
 const api = read("api/events.php");
 
-test("event menu follows discounts and loads only its own data plus delete-code settings", () => {
-  assert.match(html, /data-view="settingsDiscounts">Хямдрал<\/button>\s*<button class="nav-item" data-view="events">Арга хэмжээ/);
+test("the combined menu keeps events first and discounts last", () => {
+  assert.match(html, /data-view="events">Хямдрал, арга хэмжээ/);
+  assert.match(html, /data-offer-view="events"[\s\S]*data-offer-view="friendDiscountHistory"[\s\S]*data-offer-view="settingsDiscounts"/);
   assert.match(app, /events: \["generalSettings"\]/);
   assert.match(app, /name === "events"\) window.EventSettings.render\(\)/);
   assert.match(ui, /serverApi\("events.php"/);
@@ -23,13 +24,11 @@ test("event UI escapes names, prevents duplicate submits and shows registration 
   assert.match(app, /window.EventSettings\?\.hasPending/);
 });
 
-test("profile event controls are compact, optional and persist only on explicit save", () => {
-  assert.match(app, /window.EventSettings.profileCard\(customer\)/);
-  assert.match(app, /window.EventSettings.bindProfile\(customer\)/);
-  assert.match(ui, /<option value="">–<\/option>/);
+test("event options are separate payment-menu actions", () => {
+  assert.doesNotMatch(app, /window.EventSettings.profileCard\(customer\)/);
+  assert.match(app, /rootMenu.appendChild\(eventEntries\)/);
   assert.match(ui, /event.endDate >= todayText\(\)/);
-  assert.match(ui, /action: "assign", customerId: id, eventId: draft.selected, token: draft.token/);
-  assert.match(read("styles.css"), /\.profile-event-controls\s*\{[^}]*display: flex/);
+  assert.match(ui, /action: "assign", customerId: id, eventId, token: draft.token/);
 });
 
 test("dashboard event filters are separate from income reports and server-scoped", () => {
@@ -98,40 +97,50 @@ function fakeElements(ids) {
   return id => elements.get(id);
 }
 
-test("profile defaults blank, hides expired events and only saves explicit choices or removal", async () => {
-  const element = fakeElements(["profileEventCard", "profileEventSelect", "profileEventSave", "profileEventMessage"]);
-  element("profileEventCard").dataset.customerId = "12";
-  const posts = [];
-  const context = vm.createContext({ window: {}, document: { getElementById: element }, todayText: () => "2026-10-31", serverApi: async (path, options = {}) => {
-    if (!options.method) return { membership: { eventId: "", token: "original-token" }, events: [
-      { id: "latest", name: "New event", endDate: "" },
-      { id: "ended", name: "Expired event", endDate: "2026-10-30" }
-    ] };
-    const payload = JSON.parse(options.body);
-    posts.push(payload);
-    return { membership: { eventId: payload.eventId, token: "new-token" } };
-  } });
+test("payment menu loads unended event names and assigns or clears only after confirmation", async () => {
+  const posts = [], prompts = [];
+  let accepted = false;
+  const context = vm.createContext({
+    window: { confirm: message => { prompts.push(message); return accepted; } },
+    document: { getElementById: () => null }, selectedCustomer: () => ({ id: 12 }),
+    todayText: () => "2026-10-31", showToast() {},
+    serverApi: async (path, options = {}) => {
+      if (!options.method) return { membership: { eventId: "", token: "original-token" }, events: [
+        { id: "latest", name: "New event", endDate: "" }, { id: "other", name: "Another event", endDate: "" },
+        { id: "ended", name: "Expired event", endDate: "2026-10-30" }
+      ] };
+      const payload = JSON.parse(options.body);
+      posts.push(payload);
+      return { membership: { eventId: payload.eventId, token: "new-token" } };
+    },
+  });
   vm.runInContext(ui, context);
-  const tick = () => new Promise(resolve => setImmediate(resolve));
-  context.window.EventSettings.bindProfile({ id: 12 });
-  await tick();
-  assert.equal(element("profileEventSelect").value, "");
-  assert.match(element("profileEventSelect").innerHTML, /New event/, "Unlimited events must be available");
-  assert.doesNotMatch(element("profileEventSelect").innerHTML, /Expired event/);
+  const events = context.window.EventSettings;
+  const initial = await events.paymentEntries(12);
+  assert.equal(initial.selected, undefined);
+  assert.equal(initial.events.map(row => row.id).join(','), 'latest,other');
+  await events.selectPaymentEvent(12, "latest");
   assert.equal(posts.length, 0);
-  element("profileEventSelect").handlers.change({ target: { value: "latest" } });
-  assert.equal(posts.length, 0, "Changing the dropdown alone must never save");
-  assert.equal(context.window.EventSettings.hasPending, true);
-  await element("profileEventSave").handlers.click();
-  assert.equal(posts[0].customerId, "12");
-  assert.equal(posts[0].eventId, "latest");
-  assert.equal(context.window.EventSettings.hasPending, false);
-  assert.equal(element("profileEventMessage").textContent, "", "Successful save must not leave an extra explanation below the controls");
-  element("profileEventSelect").handlers.change({ target: { value: "" } });
-  await element("profileEventSave").handlers.click();
-  assert.equal(posts[1].eventId, "", "Blank saves an explicit removal");
-  assert.equal(posts[1].token, "new-token");
-  assert.equal(element("profileEventSelect").value, "");
+  accepted = true;
+  await events.selectPaymentEvent(12, "latest");
+  assert.deepEqual(posts[0], { action: "assign", customerId: "12", eventId: "latest", token: "original-token" });
+  await events.selectPaymentEvent(12, "other");
+  assert.match(prompts.at(-1), /New event.*Another event/);
+  await events.selectPaymentEvent(12, "");
+  assert.equal(posts[2].eventId, "");
+  assert.equal(posts[2].token, "new-token");
+});
+
+test("payment dropdown fits the greater available space and makes excess options scroll", () => {
+  const context = vm.createContext({});
+  vm.runInContext(app.slice(app.indexOf("function paymentDropdownPlacement("), app.indexOf("function positionPaymentDropdown(")), context);
+  const footer = context.paymentDropdownPlacement({top:430,bottom:470,right:970,width:190}, 900, {width:1024,height:520});
+  assert.equal(footer.opensUp, true);
+  assert.ok(footer.top >= 8 && footer.top + footer.height <= 430);
+  const middle = context.paymentDropdownPlacement({top:80,bottom:120,right:195,width:120}, 900, {width:375,height:480});
+  assert.equal(middle.opensUp, false);
+  assert.ok(middle.top + middle.height <= 472 && middle.left >= 8);
+  assert.match(read("styles.css"), /payment-dropdown-viewport\s*\{[^}]*overflow-y:\s*auto/);
 });
 
 test("unlimited events can be created without an end date and later given one", async () => {
@@ -172,7 +181,7 @@ test("event UI uses Mongolian labels and requires only the start date", () => {
   assert.match(html, /id="eventUnlimited" type="checkbox" checked/);
   assert.match(html, /class="event-report-toolbar"/);
   assert.doesNotMatch(html, /<h2>Арга хэмжээний тайлан<\/h2>/);
-  assert.match(ui, /profile-card-title">Арга хэмжээ/);
+  assert.doesNotMatch(ui, /profileEventCard/);
   assert.doesNotMatch(html, />Event(?:\s|<)/);
 });
 
