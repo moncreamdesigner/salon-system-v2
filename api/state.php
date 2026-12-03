@@ -687,7 +687,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (($previewRequest['action'] ?? '') === 'temporaryRepairBackup') {
         try {
             $case = (string)($previewRequest['case'] ?? '');
-            $targeted = in_array($case, ['6', '7'], true);
+            $targeted = in_array($case, ['6', '7', '8'], true);
             $backupSections = load_all_sections($pdo, $targeted ? ['customers', 'customerGroups'] : ['customers']);
             $profiles = temporary_repair_backup($backupSections, $case);
             $backup = ['capturedAt' => gmdate(DATE_ATOM), 'customers' => $profiles];
@@ -874,7 +874,7 @@ try {
         ? array_values(array_unique(array_merge(array_keys($sections), $mutationKeys, ['generalSettings', '_serviceSettings', 'discounts'])))
         : [];
     if ($repriceRequest !== null || $friendRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
-    if (in_array($repriceRequest['case'] ?? '', ['6', '7'], true)) $loadKeys[] = 'customerGroups';
+    if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8'], true)) $loadKeys[] = 'customerGroups';
     $currentSections = load_all_sections($pdo, $loadKeys);
     $verifiedCampaignTargets = [];
     $verifiedHistoricalCorrection = null;

@@ -11,7 +11,7 @@ function temporary_repair_phones(): array
 function temporary_repair_backup(array $sections, string $case = ''): array
 {
     $profiles = [];
-    foreach (match ($case) { '6' => ['89085351'], '7' => ['99040277'], default => temporary_repair_phones() } as $phone) {
+    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], default => temporary_repair_phones() } as $phone) {
         $matched = array_values(array_filter((array)($sections['customers'] ?? []), static fn($row) =>
             is_array($row) && empty($row['deleted']) && empty($row['deletedAt']) && (string)($row['phone'] ?? '') === $phone));
         if (count($matched) !== 1) throw new DomainException('Хэрэглэгчийн бүртгэлийг нэг утгаар таньж чадсангүй. Хуулбар үүсгээгүй.');
@@ -24,7 +24,7 @@ function temporary_repair_plan(array $sections, array $request, string $cutoff):
 {
     $case = (string)($request['case'] ?? '');
     if ($case === '6') return temporary_split_bank_payment_plan($sections, $request, $cutoff);
-    if ($case === '7') return temporary_loan_payment_correction_plan($sections, $request);
+    if ($case === '7' || $case === '8') return temporary_loan_payment_correction_plan($sections, $request, $case);
     $cases = [
         '1' => ['Хуурай үсний курс эмчилгээ', 'course', 449900, '2026-11-17'],
         '2' => ['Тэжээлийн эмчилгээ', 'single', 71900, '2026-11-18'],
@@ -184,13 +184,14 @@ function temporary_split_bank_payment_plan(array $sections, array $request, stri
     return [$ci, $slots['pending'], $updates[$slots['pending']], $preview, ['services' => $updates, 'groupIndex' => $gi, 'groupChanges' => $groupChanges]];
 }
 
-function temporary_loan_payment_correction_plan(array $sections, array $request): array
+function temporary_loan_payment_correction_plan(array $sections, array $request, string $case): array
 {
     $date = '2026-11-17';
+    $time = match ($case) { '7' => '10:56', '8' => '14:44' };
     $oldAmount = 59900;
     $amount = 41930;
     if (($request['date'] ?? '') !== $date) throw new DomainException('Төлбөрийн огноо, дүнг баталгаажуулна уу.');
-    [$customer] = temporary_repair_backup($sections, '7');
+    [$customer] = temporary_repair_backup($sections, $case);
     $ci = array_search($customer, $sections['customers'], true);
     $matches = [];
     foreach ($customer['serviceHistory'] ?? [] as $i => $service) {
@@ -204,12 +205,12 @@ function temporary_loan_payment_correction_plan(array $sections, array $request)
         if (count($payments) !== 1) continue;
         $p = reset($payments);
         if (!is_array($p) || empty($p['id']) || !empty($p['deleted']) || !empty($p['deletedAt']) || !empty($p['reversedAt'])
-            || ($p['method'] ?? '') !== 'loan_app' || ($p['date'] ?? '') !== $date || ($p['createdAt'] ?? '') !== "$date 10:56"
+            || ($p['method'] ?? '') !== 'loan_app' || ($p['date'] ?? '') !== $date || ($p['createdAt'] ?? '') !== "$date $time"
             || (float)($p['amount'] ?? 0) !== (float)$oldAmount || (float)($p['paidAmount'] ?? 0) !== (float)$oldAmount
             || !empty($p['bonusAmount']) || !empty($p['groupBonusUsed']) || !empty($p['internalCredit'])) continue;
         $matches[$i] = $p;
     }
-    if (count($matches) !== 1) throw new DomainException('17-ны 10:56 цагийн тохирох нэг төлбөр олдсонгүй. Өөрчлөлт хийгээгүй.');
+    if (count($matches) !== 1) throw new DomainException("17-ны $time цагийн тохирох нэг төлбөр олдсонгүй. Өөрчлөлт хийгээгүй.");
     $si = array_key_first($matches);
     $payment = $original = $matches[$si];
     $service = $customer['serviceHistory'][$si];
@@ -254,7 +255,7 @@ function temporary_loan_payment_correction_plan(array $sections, array $request)
     $payments = $service['payments'];
     $payments[array_key_first($payments)] = $payment;
     $changes = array_replace($changes, ['balance' => 0, 'payments' => $payments]);
-    $preview = ['summary' => '99040277 · Гүн цэвэрлэгээ · Black Friday 30% · Үнэ ба 2026-11-17 10:56 зээлийн аппын төлбөр 59,900₮ → 41,930₮. Үлдэгдэл 0₮. Үйлчилгээ хүлээж буй төлөв хэвээр.',
+    $preview = ['summary' => "99040277 · Гүн цэвэрлэгээ · Black Friday 30% · Үнэ ба $date $time зээлийн аппын төлбөр 59,900₮ → 41,930₮. Үлдэгдэл 0₮. Үйлчилгээ хүлээж буй төлөв хэвээр.",
         'date' => $date, 'auditTitle' => 'loan_payment_amount_corrected',
         'token' => hash('sha256', json_encode([$customer, $group, $changes, $meta], JSON_THROW_ON_ERROR))];
     return [$ci, $si, $changes, $preview, $meta];

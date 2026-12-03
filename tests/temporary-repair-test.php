@@ -107,4 +107,12 @@ assert_prepaid_services_preserved($loanSections, $afterLoan, ['role'=>'admin'], 
 assert_service_campaign_contracts($loanSections, $afterLoan, [['7','loan-service']]);
 rejects(fn()=>temporary_repair_plan($afterLoan, $loanReq, '2026-11-21'));
 rejects(fn()=>temporary_repair_plan($loanSections, ['case'=>'7','date'=>'2026-11-18'], '2026-11-21'));
+$loanTwo = array_replace($loanService, ['id'=>'loan-service-2', 'payments'=>[array_replace($loan, ['id'=>'loan2', 'createdAt'=>"$date 14:44"])]]);
+$bothLoans = $loanSections;
+$bothLoans['customers'][0]['serviceHistory'][] = $loanTwo;
+[, $chosenIndex, $secondChanges, $secondPreview] = temporary_repair_plan($bothLoans, ['case'=>'8','date'=>$date], '2026-12-01');
+check($chosenIndex === 1 && $secondChanges['price'] === 41930.0 && str_contains($secondPreview['summary'], '14:44'));
+check($secondChanges['payments'][0]['id'] === 'loan2' && $secondChanges['payments'][0]['createdAt'] === "$date 14:44");
+check(temporary_repair_plan($bothLoans, $loanReq, '2026-12-01')[1] === 0);
+rejects(fn()=>temporary_repair_plan($loanSections, ['case'=>'8','date'=>$date], '2026-12-01'));
 echo "temporary-repair-test: OK\n";
