@@ -115,4 +115,33 @@ check($chosenIndex === 1 && $secondChanges['price'] === 41930.0 && str_contains(
 check($secondChanges['payments'][0]['id'] === 'loan2' && $secondChanges['payments'][0]['createdAt'] === "$date 14:44");
 check(temporary_repair_plan($bothLoans, $loanReq, '2026-12-01')[1] === 0);
 rejects(fn()=>temporary_repair_plan($loanSections, ['case'=>'8','date'=>$date], '2026-12-01'));
+$closeDay = '2026-12-03';
+$courseCredit = ['id'=>'credit1', 'type'=>'course_transfer', 'sourceServiceId'=>'course1', 'date'=>$closeDay, 'amount'=>210100];
+$visits = [['id'=>'v1','date'=>'2026-11-03'], ['id'=>'v2','date'=>'2026-11-08']];
+$closed = ['id'=>'course1','kind'=>'course','service'=>'Хуурай үсний курс эмчилгээ','date'=>'2026-11-03','salon'=>'Хан-Уул салбар',
+    'transferClosed'=>true,'basePrice'=>449900,'balance'=>0,'visitsTotal'=>4,'visits'=>$visits,
+    'payments'=>[['id'=>'p1','method'=>'transfer','amount'=>449900,'paidAmount'=>449900]],
+    'creditTransfers'=>[$courseCredit+['ledgerEntryId'=>'credit1']],
+    'courseClosurePricing'=>['id'=>'credit1','date'=>$closeDay,'usedVisits'=>2,'singleVisitPrice'=>119900,'usedValue'=>239800,'transferredAmount'=>210100],
+    'closurePerformanceAdjustments'=>array_map(static fn($visit) => ['sourceId'=>$visit['id'],'originalVisitDate'=>$visit['date'],'date'=>$closeDay,
+        'staff'=>'Мөнхзул','salon'=>'Хан-Уул салбар','sourceType'=>'course_closure','revenue'=>7425,'rate'=>10,'commission'=>743], $visits)];
+$basket = ['id'=>'sale1','kind'=>'kass','date'=>'2026-11-08','salon'=>'Хан-Уул салбар','price'=>190100,'balance'=>190100,'payments'=>[],
+    'products'=>array_map(static fn($n) => ['lineTotal'=>$n,'qty'=>1], [31500,20600,34100,26900,17900,16100,16100,26900])];
+$repair = ['customers'=>[['id'=>940,'phone'=>'94001169','creditLedger'=>[$courseCredit],'serviceHistory'=>[$closed,$basket]]]];
+$closeReq = ['case'=>'9','date'=>$closeDay];
+[, , $repriced, $closePreview, $closePlan] = temporary_repair_plan($repair, $closeReq, '2026-11-30');
+check($repriced['courseClosurePricing']['usedValue'] === 259800 && $repriced['courseClosurePricing']['transferredAmount'] === 190100);
+check($repriced['creditTransfers'][0]['amount'] === 190100);
+check(array_column($repriced['closurePerformanceAdjustments'],'revenue') === [27425,7425]);
+check(array_column($repriced['closurePerformanceAdjustments'],'commission') === [2743,743]);
+check(str_contains($closePreview['summary'], '2000₮') && !isset($closePlan['groupChanges']));
+check($closePlan['services'][1]['balance'] === 0 && $closePlan['services'][1]['payments'][0]['method'] === 'customer_credit');
+check(array_sum(array_column($closePlan['creditLedger'],'amount')) === 0);
+check($closePlan['creditLedger'][0]['paymentId'] === $closePlan['services'][1]['payments'][0]['id']);
+$wrongRepair = $repair;
+$wrongRepair['customers'][0]['serviceHistory'][0]['closurePerformanceAdjustments'] = [];
+rejects(fn()=>temporary_repair_plan($wrongRepair, $closeReq, '2026-11-30'));
+$wrongRepair = $repair;
+$wrongRepair['customers'][0]['serviceHistory'][1]['payments'] = [['amount'=>1]];
+rejects(fn()=>temporary_repair_plan($wrongRepair, $closeReq, '2026-11-30'));
 echo "temporary-repair-test: OK\n";

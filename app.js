@@ -7647,7 +7647,8 @@ function renderTemporaryRepair() {
     "5. 139,900₮ дансны төлбөрийн огноо",
     "6. 89085351 · Гурван үйлчилгээний төлбөр",
     "7. 99040277 · Зээлийн апп · 10:56",
-    "8. 99040277 · Зээлийн апп · 14:44 · Black Friday"
+    "8. 99040277 · Зээлийн апп · 14:44 · Black Friday",
+    "9. 94001169 · Курс хаалт, 8 бараа, ажилтны урамшуулал"
   ];
   view.innerHTML = `<section class="panel">
     <h3>Түр засвар</h3>
@@ -7656,7 +7657,7 @@ function renderTemporaryRepair() {
     <p class="repair-backup-status" role="status"></p>
     ${labels.map((label, index) => `<form class="panel" data-repair-case="${index + 1}">
       <strong>${label}</strong>
-      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
+      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 8 ? "Курс 449,900₮ төлсөн · оролт 139,900₮ + 119,900₮ · 190,100₮-ийн бараа авсан" : index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
         : index === 4 ? '<p><label><input type="checkbox" class="repair-date"> Төлбөр шилжүүлсэн өдөр 2026-11-17 мөн</label></p>' : index < 3 ? '<p><label><input type="checkbox" class="repair-date"> Үйлчилгээ авсан өдөр 2026-11-17 мөн</label></p>' : ''}
       <p class="repair-result" role="status"></p>
       <button type="button" class="secondary-btn repair-preview">Тооцоог харах</button>
@@ -7706,7 +7707,7 @@ function renderTemporaryRepair() {
         output.textContent = "Огноог эхлээд тулгана уу.";
         return;
       }
-      const request = { case: form.dataset.repairCase, date: date?.checked ? "2026-11-17" : "" };
+      const request = { case: form.dataset.repairCase, date: date?.checked ? (form.dataset.repairCase === "9" ? "2026-12-03" : "2026-11-17") : "" };
       lock(true);
       output.textContent = "Шалгаж байна…";
       try {

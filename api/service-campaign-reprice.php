@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/course-closure-repair.php';
 
 // Temporary, explicitly bounded repair queue. Never accept a client-supplied
 // customer, financial amount, payment method, or discount percentage.
@@ -11,7 +12,7 @@ function temporary_repair_phones(): array
 function temporary_repair_backup(array $sections, string $case = ''): array
 {
     $profiles = [];
-    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], default => temporary_repair_phones() } as $phone) {
+    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], '9' => ['94001169'], default => temporary_repair_phones() } as $phone) {
         $matched = array_values(array_filter((array)($sections['customers'] ?? []), static fn($row) =>
             is_array($row) && empty($row['deleted']) && empty($row['deletedAt']) && (string)($row['phone'] ?? '') === $phone));
         if (count($matched) !== 1) throw new DomainException('Хэрэглэгчийн бүртгэлийг нэг утгаар таньж чадсангүй. Хуулбар үүсгээгүй.');
@@ -25,6 +26,7 @@ function temporary_repair_plan(array $sections, array $request, string $cutoff):
     $case = (string)($request['case'] ?? '');
     if ($case === '6') return temporary_split_bank_payment_plan($sections, $request, $cutoff);
     if ($case === '7' || $case === '8') return temporary_loan_payment_correction_plan($sections, $request, $case);
+    if ($case === '9') return temporary_course_closure_repair($sections, $request, $cutoff);
     $cases = [
         '1' => ['Хуурай үсний курс эмчилгээ', 'course', 449900, '2026-11-17'],
         '2' => ['Тэжээлийн эмчилгээ', 'single', 71900, '2026-11-18'],

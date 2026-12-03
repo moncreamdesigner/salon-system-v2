@@ -904,7 +904,17 @@ try {
         $customer =& $sections['customers'][$ci];
         $targets = [];
         $campaignChanged = false;
+        $internalSaleIndex = $plan[4]['internalSaleIndex'] ?? null;
+        if (isset($plan[4]['creditLedger'])) {
+            $actor = [
+                'createdAt' => (new DateTimeImmutable('now', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d H:i:s'),
+                'createdBy' => (string)($user['username'] ?? 'admin'), 'createdById' => (int)($user['id'] ?? 0),
+            ];
+            $customer['creditLedger'] = $plan[4]['creditLedger'];
+            $customer['creditLedger'][0] += $actor;
+        }
         foreach ($plan[4]['services'] ?? [$si => $changes] as $index => $serviceChanges) {
+            if ($index === $internalSaleIndex) $serviceChanges['payments'][0] += $actor + ['createdByRole' => 'admin'];
             $service =& $customer['serviceHistory'][$index];
             $service = array_replace($service, $serviceChanges);
             $target = [(string)$customer['id'], (string)$service['id']];
@@ -917,10 +927,14 @@ try {
                     $customer['currentTreatment']['paymentBalance'] = $serviceChanges['balance'];
                 }
             }
+            if ($index === $internalSaleIndex && (string)($customer['currentTreatment']['historyId'] ?? '') === (string)$service['id']) {
+                $customer['currentTreatment']['paymentBalance'] = 0;
+            }
             unset($service);
         }
-        if ($campaignChanged) {
-            $customer['unpaid'] = array_sum(array_map(static fn($row) => max(0, (float)($row['balance'] ?? 0)), $customer['serviceHistory'])) > 0;
+        if ($campaignChanged || $internalSaleIndex !== null) {
+            $customer['unpaid'] = (bool)array_filter($customer['serviceHistory'], static fn($row) => is_array($row)
+                && empty($row['deleted']) && empty($row['deletedAt']) && (float)($row['balance'] ?? 0) > 0);
         }
         $customerMutations = ['profiles' => [['id' => (string)$customer['id']]]];
         unset($customer);
