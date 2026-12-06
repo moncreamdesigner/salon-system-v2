@@ -7890,6 +7890,43 @@ td.empty-state {
 .voucher-role-form label[hidden] { display: none; }
 .offer-tabs { margin-bottom: 16px; }
 .offer-tabs[hidden] { display: none; }
+.offer-status-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 30px;
+}
+.offer-status-toggle > input {
+  position: absolute;
+  inset-inline-start: 10px;
+  opacity: 0;
+}
+.offer-status-track {
+  width: 38px;
+  height: 22px;
+  padding: 3px;
+  display: inline-flex;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--line);
+  cursor: pointer;
+}
+.offer-status-track::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.offer-status-toggle > input:checked + .offer-status-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.offer-status-toggle > input:checked + .offer-status-track::after { transform: translateX(16px); }
+.offer-status-toggle > input:focus-visible + .offer-status-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+.offer-status-toggle > input:disabled + .offer-status-track { opacity: .55; cursor: not-allowed; }
 .offer-friend-history { display: grid; gap: 10px; }
 .offer-friend-visit-heading { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 

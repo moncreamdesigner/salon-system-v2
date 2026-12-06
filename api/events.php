@@ -97,8 +97,9 @@ try {
     $input = request_payload();
     $id = (string)($input['id'] ?? '');
     $action = (string)($input['action'] ?? 'save');
-    if (!in_array($action, ['save', 'delete', 'assign'], true)) throw new InvalidArgumentException('Арга хэмжээний үйлдэл буруу байна.');
-    if (in_array($action, ['save', 'delete'], true) && (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $id) || filter_var($input['version'] ?? null, FILTER_VALIDATE_INT) === false || (int)$input['version'] < 0)) throw new InvalidArgumentException('Арга хэмжээний дугаар/хувилбар буруу байна.');
+    if (!in_array($action, ['save', 'delete', 'assign', 'toggle'], true)) throw new InvalidArgumentException('Арга хэмжээний үйлдэл буруу байна.');
+    if ($action !== 'assign' && (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $id) || filter_var($input['version'] ?? null, FILTER_VALIDATE_INT) === false || (int)$input['version'] < 0)) throw new InvalidArgumentException('Арга хэмжээний дугаар/хувилбар буруу байна.');
+    if ($action === 'toggle' && !in_array($user['role'] ?? '', ['admin', 'manager'], true)) json_response(['ok' => false, 'message' => 'Арга хэмжээний төлөв солих эрхгүй байна.'], 403);
     $pdo->beginTransaction();
     // Use the same lock as other app-section writers, including future registration
     // mutations, so a registration and deletion cannot race each other.

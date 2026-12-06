@@ -24,11 +24,17 @@ function assert_promotion_settings(array $settings): void
             || !is_string($row['name'] ?? null) || !preg_match('/^.{1,100}$/us', trim($row['name']))
             || !in_array($type, ['group', 'first', 'birthday'], true)
             || !is_int($row['percent'] ?? null) || $row['percent'] < 1 || $row['percent'] > 100
+            || (array_key_exists('active', $row) && !is_bool($row['active']))
             || !is_int($minimum) || ($type === 'group' ? ($minimum < 2 || $minimum > 20) : $minimum !== 1)) {
             throw new DomainException('Урамшууллын нэр, хувь эсвэл хүний тоо буруу байна.');
         }
         $ids[$id] = true;
     }
+}
+
+function active_promotion_rules(array $settings): array
+{
+    return array_values(array_filter(promotion_rules($settings), static fn($rule) => ($rule['active'] ?? true) !== false));
 }
 
 function promotion_birthday_valid(string $value): bool

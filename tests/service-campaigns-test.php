@@ -36,4 +36,7 @@ unset($old['campaignDiscount'], $old['campaignDiscountAmount'], $old['serviceCom
 $old['balance'] = 949900;
 assert_service_campaign_contracts($wrap($old), $wrap($old));
 service_campaign_reject(fn() => assert_service_campaign_contracts($wrap($old), $wrap($item)));
+$paused = ['discounts' => [array_merge($discount, ['active' => false])]];
+service_campaign_reject(fn() => assert_service_campaign_contracts($paused, $wrap($item)));
+assert_service_campaign_contracts($paused + $previous, $wrap($paid));
 echo "service-campaigns-test: OK\n";

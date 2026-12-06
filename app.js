@@ -6353,8 +6353,8 @@ function infoForView(name) {
     ]],
     settingsDiscounts: ["ХЯМДРАЛ", [
       ["Нийт", state.discounts.length],
-      ["Идэвхтэй", state.discounts.filter(item => item.startDate <= today && item.endDate >= today).length],
-      ["Ирээдүй", state.discounts.filter(item => item.startDate > today).length],
+      ["Идэвхтэй", state.discounts.filter(item => item.active !== false && item.startDate <= today && item.endDate >= today).length],
+      ["Ирээдүй", state.discounts.filter(item => item.active !== false && item.startDate > today).length],
       ["Салбар", new Set(state.discounts.flatMap(item => item.salons || [])).size]
     ]],
     events: ["АРГА ХЭМЖЭЭ", [["Нийт", window.EventSettings?.count || 0]]],
@@ -7843,7 +7843,7 @@ function renderPromotionSettings() {
   </form>` : ""}<div class="table-wrap voucher-log-table-wrap">
     <table class="voucher-log-table"><thead><tr><th>Нэр</th><th>Нөхцөл</th><th>Хувь</th><th>Хүний доод тоо</th>${authorized ? "<th>Үйлдэл</th>" : ""}</tr></thead>
     <tbody>${rules.map(rule => `<tr><td>${htmlSafe(rule.name)}</td><td>${promotionTypes[rule.type] || "—"}</td><td>${Number(rule.percent)}%</td><td>${Number(rule.minimumPeople)}</td>
-      ${authorized ? `<td><div class="table-actions"><button class="secondary-btn icon-action" type="button" data-promotion-edit="${htmlSafe(rule.id)}" aria-label="Засах">${editIcon()}</button>
+      ${authorized ? `<td><div class="table-actions">${offerStatusToggle("promotions", rule.id, rule.active !== false, Boolean(editing))}<button class="secondary-btn icon-action" type="button" data-promotion-edit="${htmlSafe(rule.id)}" aria-label="Засах">${editIcon()}</button>
       <button class="danger-btn icon-danger" type="button" data-promotion-delete="${htmlSafe(rule.id)}" aria-label="Устгах">${trashIcon()}</button></div></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   if (!authorized) return;
   const form = host.querySelector("form");
@@ -7863,13 +7863,17 @@ function renderPromotionSettings() {
     event.preventDefault();
     const name = form.elements.namedItem("name").value.trim();
     if (!name) return;
-    const row = { id: editing?.id || entityId("promotion"), name, type: type.value,
+    const row = { id: editing?.id || entityId("promotion"), name, type: type.value, active: editing?.active !== false,
       percent: Number(form.elements.namedItem("percent").value), minimumPeople: type.value === "group" ? Number(minimum.value) : 1 };
     save(editing ? rules.map(rule => rule.id === editing.id ? row : rule) : [...rules, row]);
   });
   host.querySelector("[data-promotion-cancel]")?.addEventListener("click", () => { promotionRuleEditing = ""; renderPromotionSettings(); });
   host.querySelectorAll("[data-promotion-edit]").forEach(button => button.addEventListener("click", () => {
     promotionRuleEditing = button.dataset.promotionEdit; renderPromotionSettings();
+  }));
+  host.querySelectorAll('[data-offer-toggle="promotions"]').forEach(toggle => toggle.addEventListener("change", () => {
+    if (!isAdminAccount()) return;
+    save(servicePromotionRules().map(rule => rule.id === toggle.dataset.id ? { ...rule, active: toggle.checked } : rule));
   }));
   host.querySelectorAll("[data-promotion-delete]").forEach(button => button.addEventListener("click", async () => {
     if (!await requireDeleteCode() || !button.isConnected || !isAdminAccount()) return;
@@ -9042,6 +9046,7 @@ function renderDiscountSettings() {
       <td>${(discount.services || []).length}</td>
       <td>
         <div class="table-actions">
+          ${offerStatusToggle("discounts", discount.id, discount.active !== false, isSalonAccount())}
           <button class="secondary-btn icon-action discount-edit" type="button" data-id="${discount.id}" aria-label="Засах">${editIcon()}</button>
           <button class="danger-btn icon-danger discount-delete" type="button" data-id="${discount.id}" aria-label="Устгах">${trashIcon()}</button>
         </div>
@@ -9052,6 +9057,12 @@ function renderDiscountSettings() {
   list.querySelectorAll(".discount-edit").forEach(button => {
     button.addEventListener("click", () => editDiscount(Number(button.dataset.id)));
   });
+  list.querySelectorAll('[data-offer-toggle="discounts"]').forEach(toggle => toggle.addEventListener("change", () => {
+    if (isSalonAccount()) return;
+    state.discounts = state.discounts.map(discount => String(discount.id) === toggle.dataset.id ? { ...discount, active: toggle.checked } : discount);
+    saveState(["discounts"]);
+    renderInfoHeader(activeView);
+  }));
   list.querySelectorAll(".discount-delete").forEach(button => {
     button.addEventListener("click", () => deleteDiscount(Number(button.dataset.id)));
   });
@@ -12081,16 +12092,20 @@ function servicePromotionRules() {
 
 function currentServicePromotionReview(customer) {
   const live = servicePromotionReviews.get(String(customer.id));
-  if (live && customer.serviceHistory?.some(row => String(row.id) === live.serviceId && row.requestedPromotionId && !row.deleted && !row.deletedAt)) return live;
-  if (live) servicePromotionReviews.delete(String(customer.id));
   const item = customer.serviceHistory?.find(row => row.requestedPromotionId && !row.promotionSnapshot && !row.deleted && !row.deletedAt);
-  if (!item) return null;
+  if (!item) {
+    if (live) servicePromotionReviews.delete(String(customer.id));
+    return null;
+  }
   const rule = servicePromotionRules().find(entry => entry.id === item.requestedPromotionId);
-  return { serviceId: String(item.id), rule: rule || { id: item.requestedPromotionId, name: "Урамшуулал", minimumPeople: 1 }, unavailable: !rule,
-    phones: rule?.type === "group" ? Array.from({ length: rule.minimumPeople - 1 }, () => "") : [] };
+  const phones = live?.serviceId === String(item.id) && rule?.type === live.rule.type ? live.phones : null;
+  return { serviceId: String(item.id), rule: rule || { id: item.requestedPromotionId, name: "Урамшуулал", minimumPeople: 1 },
+    unavailable: !rule || rule.active === false,
+    phones: rule?.type === "group" ? [...(phones || []), ...Array(Math.max(0, rule.minimumPeople - 1 - (phones?.length || 0))).fill("")] : [] };
 }
 
 function eligibleServicePromotion(customer, rule, date) {
+  if (rule.active === false) return false;
   const history = customer.serviceHistory || [];
   if (rule.type === "first") return !history.some(row => (row.promotionSnapshot?.type === "first" && row.promotionSnapshot.applied)
     || (!row.deleted && !row.deletedAt && ((row.kind === "single" && row.date && !row.prepaidPending) || (row.kind === "course" && row.visits?.length))));
@@ -13123,7 +13138,7 @@ function profileServiceTabsHtml(kind) {
 
 function renderServicePromotionReview(review) {
   return `<form id="profileServiceForm" class="profile-inline-service-form" data-promotion-review>
-    <strong>${htmlSafe(review.rule.name)}${review.unavailable ? " · Тохиргооноос хасагдсан" : ` · ${Number(review.rule.percent)}%`}</strong>
+    <strong>${htmlSafe(review.rule.name)}${review.unavailable ? " · Идэвхгүй" : ` · ${Number(review.rule.percent)}%`}</strong>
     <div class="friend-discount-fields">
       <div class="friend-discount-phones" ${review.rule.type === "group" ? "" : "hidden"}>${review.phones.map((phone, index) => friendDiscountPhoneInput(index + 1, phone)).join("")}
         <button class="secondary-btn friend-discount-add" type="button" aria-label="Хүн нэмэх">+</button>
@@ -13224,7 +13239,7 @@ function renderProfileServiceInlineForm(customer) {
         `}
         ${kind === "single" && !editingItem ? `<label class="check profile-prepaid-toggle"><input type="checkbox" id="profileServicePrepaid"> Төлбөр урьдчилж төлсөн</label>` : ""}
       </div>
-      ${!editingItem && ["single", "course"].includes(kind) ? `<div class="profile-service-event-row">
+      ${!editingItem && ["single", "course"].includes(kind) ? `<div class="customer-service-grid profile-service-event-row">
         <label for="profileServiceEvent">Арга хэмжээ
           <select class="input" id="profileServiceEvent" disabled><option value="">–</option></select>
         </label>

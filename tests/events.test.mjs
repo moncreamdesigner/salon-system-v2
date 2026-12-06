@@ -108,7 +108,7 @@ test("service form defaults to no event and only assigns or clears after confirm
     serverApi: async (path, options = {}) => {
       if (!options.method) return { membership: { eventId: "", token: "original-token" }, events: [
         { id: "latest", name: "New event", endDate: "" }, { id: "other", name: "Another event", endDate: "" },
-        { id: "ended", name: "Expired event", endDate: "2026-10-30" }
+        { id: "ended", name: "Expired event", endDate: "2026-10-30" }, { id: "paused", name: "Paused", active: false }
       ] };
       const payload = JSON.parse(options.body);
       posts.push(payload);
@@ -160,6 +160,14 @@ test("events, friend rewards, and automatic campaigns use distinct UI flows", ()
   assert.doesNotMatch(app, /<option value="friend_discount"/);
   assert.match(app, /source\.cloneNode\(true\)/);
   assert.match(ui, /enhanceNativeSelects\(\[select.id\]\)/);
+});
+
+test("all offer lists use the same switch and service dropdowns reuse shared field spacing", () => {
+  assert.match(ui, /role="switch"/);
+  assert.match(ui, /offerStatusToggle\("events"/);
+  assert.match(app, /offerStatusToggle\("promotions"/);
+  assert.match(app, /offerStatusToggle\("discounts"/);
+  assert.match(app, /class="customer-service-grid profile-service-event-row"/);
 });
 
 test("payment dropdown fits the greater available space and makes excess options scroll", () => {

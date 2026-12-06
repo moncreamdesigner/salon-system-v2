@@ -1,4 +1,13 @@
 /* Event records use a dedicated endpoint; never save them as generic state. */
+function offerStatusToggle(kind, id, active, disabled = false) {
+  const safeId = String(id ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  const label = { events: "Арга хэмжээ идэвхтэй эсэх", promotions: "Урамшуулал идэвхтэй эсэх", discounts: "Хямдрал идэвхтэй эсэх" }[kind];
+  return `<label class="offer-status-toggle">
+    <input type="checkbox" role="switch" aria-label="${label}" data-offer-toggle="${kind}" data-id="${safeId}" ${active ? "checked" : ""} ${disabled ? "disabled" : ""}>
+    <span class="offer-status-track" aria-hidden="true"></span>
+  </label>`;
+}
+
 window.EventSettings = (() => {
   let rows = [];
   let editing = null;
@@ -33,10 +42,12 @@ window.EventSettings = (() => {
   function draw() {
     const body = el("eventRows");
     if (!body) return;
+    const canToggle = typeof activeAccount !== "undefined" && ["admin", "manager"].includes(activeAccount?.role);
     body.innerHTML = rows.map(row => `<tr>
       <td><strong>${html(row.name)}</strong></td><td>${html(row.startDate)}</td><td>${html(row.endDate || "Хугацаагүй")}</td>
       <td>${Number(row.registrationCount) || 0}</td>
       <td><div class="table-actions">
+        ${offerStatusToggle("events", row.id, row.active !== false, busy || !canToggle)}
         <button type="button" class="secondary-btn icon-action" data-event-edit="${html(row.id)}" aria-label="Засах" ${busy ? "disabled" : ""}>${editIcon()}</button>
         <button type="button" class="danger-btn icon-danger" data-event-delete="${html(row.id)}" aria-label="Устгах" ${busy || row.hasRegistrations || row.registrationCount > 0 ? "disabled" : ""} title="${row.hasRegistrations || row.registrationCount > 0 ? "Хүн бүртгэгдсэн арга хэмжээг устгах боломжгүй" : "Устгах"}">${trashIcon()}</button>
       </div></td></tr>`).join("") || '<tr><td colspan="5">Арга хэмжээ бүртгэгдээгүй байна.</td></tr>';
@@ -66,7 +77,7 @@ window.EventSettings = (() => {
       for (const draft of profileDrafts.values()) draft.fetchedAt = 0;
       reportKey = "";
       reportCatalogLoadedAt = 0;
-      reset();
+      if (payload.action !== "toggle") reset();
       if (loading) await loading;
       await load();
       showToast(message);
@@ -99,6 +110,14 @@ window.EventSettings = (() => {
       });
       el("eventEndDate").addEventListener("change", () => {
         if (el("eventUnlimited")) el("eventUnlimited").checked = !el("eventEndDate").value;
+      });
+      el("eventRows").addEventListener("change", event => {
+        const input = event.target.closest('[data-offer-toggle="events"]');
+        if (!input || input.disabled || busy) return;
+        const row = rows.find(item => item.id === input.dataset.id);
+        if (!row) return;
+        const active = input.checked;
+        void mutate({ action: "toggle", id: row.id, version: row.version, active }, active ? "Арга хэмжээ идэвхжлээ" : "Арга хэмжээ идэвхгүй боллоо");
       });
       el("eventRows").addEventListener("click", async event => {
         const button = event.target.closest("[data-event-edit], [data-event-delete]");
@@ -151,7 +170,7 @@ window.EventSettings = (() => {
       })();
     }
     if (draft.loading) await draft.loading;
-    const events = draft.events.filter(event => !event.endDate || event.endDate >= todayText());
+    const events = draft.events.filter(event => event.active !== false && (!event.endDate || event.endDate >= todayText()));
     return { events, selected: events.find(event => event.id === draft.saved) };
   }
 

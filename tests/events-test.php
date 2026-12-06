@@ -97,4 +97,14 @@ check_event(count($history) === 2 && $history[0]['date'] === '2026-10-31' && $hi
 check_event($history[0]['label'] !== 'Renamed afterwards' && event_history_rows($links, ['12' => $profile], 'Salon 2') === [], 'Historical labels and salon scopes must be preserved');
 $profile['serviceHistory'][1]['visits'] = [['date' => '2026-11-04'], ['date' => '2026-11-03']];
 check_event(event_history_rows($links, ['12' => $profile], 'Salon 1')[1]['date'] === '2026-11-03', 'History uses the first completed course visit');
+$toggle = ['version' => $links[0]['version'], 'active' => false];
+$paused = event_mutate($links[0], $toggle, 'toggle', 'admin', 'paused');
+check_event(event_public_row($paused)['active'] === false && $paused['registrations'] === $links[0]['registrations'], 'Pausing does not edit attendance');
+check_event(event_mutate($paused, $toggle, 'toggle', 'admin', 'replay') === $paused, 'A toggle replay does not change the version twice');
+check_event(event_membership_state([$paused], '12', $today)['eventId'] === '', 'A paused event does not appear as an active assignment');
+rejects_event(fn() => event_assign_customer([$paused], '12', 'unlimited', event_membership_state([$paused], '12', $today)['token'], 'Salon 1', 'admin', 'now', $today));
+rejects_event(fn() => event_record_service([$paused], $profile, 'unlimited', 'single', 'Salon 1', $today));
+check_event(event_history_rows([$paused], ['12' => $profile], 'Salon 1') === event_history_rows($links, ['12' => $profile], 'Salon 1'), 'Paused event history remains visible');
+$resumed = event_mutate($paused, ['version' => $paused['version'], 'active' => true], 'toggle', 'admin', 'resumed');
+check_event(event_membership_state([$resumed], '12', $today)['eventId'] === 'unlimited', 'Resuming restores the active membership');
 echo "events-test: OK\n";

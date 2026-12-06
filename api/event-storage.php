@@ -22,6 +22,11 @@ function event_has_ended(array $event, string $today): bool
     return !empty($event['endDate']) && $event['endDate'] < $today;
 }
 
+function event_accepts_registrations(array $event, string $today): bool
+{
+    return empty($event['deletedAt']) && ($event['active'] ?? true) !== false && !event_has_ended($event, $today);
+}
+
 function event_registration_count(array $event): int
 {
     // Registrations are server-owned. Count all records, including cancelled
@@ -33,7 +38,7 @@ function event_registration_count(array $event): int
 function event_public_row(array $event): array
 {
     return array_intersect_key($event, array_flip(['id', 'name', 'startDate', 'endDate', 'version']))
-        + ['registrationCount' => count(array_filter($event['registrations'] ?? [], 'event_registration_active')),
+        + ['active' => ($event['active'] ?? true) !== false, 'registrationCount' => count(array_filter($event['registrations'] ?? [], 'event_registration_active')),
            'hasRegistrations' => event_registration_count($event) > 0];
 }
 
@@ -49,8 +54,8 @@ function event_membership_state(array $events, string $customerId, string $today
     foreach ($events as $event) {
         foreach (($event['registrations'] ?? []) as $registration) {
             if ((string)($registration['customerId'] ?? '') !== $customerId) continue;
-            $versions[] = [$event['id'], (int)($registration['version'] ?? 0), event_registration_active($registration)];
-            if (empty($event['deletedAt']) && !event_has_ended($event, $today) && event_registration_active($registration)) $selected[] = $event;
+            $versions[] = [$event['id'], (int)($registration['version'] ?? 0), event_registration_active($registration), ($event['active'] ?? true) !== false];
+            if (event_accepts_registrations($event, $today) && event_registration_active($registration)) $selected[] = $event;
         }
     }
     usort($selected, static fn(array $a, array $b): int => strcmp($b['startDate'] . $b['id'], $a['startDate'] . $a['id']));
@@ -66,13 +71,13 @@ function event_assign_customer(array $events, string $customerId, string $eventI
         throw new DomainException('Энэ хүний арга хэмжээний бүртгэл өөрчлөгдсөн байна. Шинэчлээд дахин оролдоно уу.');
     }
     if ($eventId !== '') {
-        $target = array_values(array_filter($events, static fn(array $event): bool => $event['id'] === $eventId && empty($event['deletedAt']) && !event_has_ended($event, $today)));
-        if ($target === []) throw new DomainException('Арга хэмжээ дууссан эсвэл устгагдсан байна. Өөр арга хэмжээ сонгоно уу.');
+        $target = array_values(array_filter($events, static fn(array $event): bool => $event['id'] === $eventId && event_accepts_registrations($event, $today)));
+        if ($target === []) throw new DomainException('Арга хэмжээ идэвхгүй, дууссан эсвэл устгагдсан байна. Өөр арга хэмжээ сонгоно уу.');
     }
     foreach ($events as &$event) {
         // Completed events retain their historical attendance when a customer
         // joins a new event. A blank choice only clears their current selection.
-        if (!empty($event['deletedAt']) || event_has_ended($event, $today)) continue;
+        if (!event_accepts_registrations($event, $today)) continue;
         $changed = false;
         $found = false;
         foreach ($event['registrations'] as &$registration) {
@@ -108,7 +113,7 @@ function event_record_service(array $events, array $customer, string $eventId, s
     if ($serviceId === '' || count($services) !== 1) throw new DomainException('Тохирох үйлчилгээ олдсонгүй.');
     $service = $services[0];
     foreach ($events as &$event) {
-        if (($event['id'] ?? '') !== $eventId || !empty($event['deletedAt']) || event_has_ended($event, $today)) continue;
+        if (($event['id'] ?? '') !== $eventId || !event_accepts_registrations($event, $today)) continue;
         foreach ($event['registrations'] as &$registration) {
             if ((string)($registration['customerId'] ?? '') !== (string)$customer['id'] || !event_registration_active($registration)) continue;
             foreach ($registration['services'] ?? [] as $link) if ($link['id'] === $serviceId) return $events;
@@ -192,6 +197,17 @@ function event_dashboard_summary(array $events, string $mode, string $month, str
 function event_mutate(?array $current, array $input, string $action, string $actor, string $now): array
 {
     $version = (int)($input['version'] ?? 0);
+    if ($action === 'toggle') {
+        if (!$current || !empty($current['deletedAt'])) throw new DomainException('Арга хэмжээ олдсонгүй. Жагсаалтаа шинэчилнэ үү.');
+        if (!is_bool($input['active'] ?? null)) throw new InvalidArgumentException('Арга хэмжээний төлөв буруу байна.');
+        $active = ($current['active'] ?? true) !== false;
+        if ((int)$current['version'] !== $version) {
+            if ((int)$current['version'] === $version + 1 && $active === $input['active']) return $current;
+            throw new DomainException('Арга хэмжээ өөрчлөгдсөн байна. Жагсаалтаа шинэчлээд дахин оролдоно уу.');
+        }
+        if ($active === $input['active']) return $current;
+        return array_merge($current, ['active' => $input['active'], 'version' => $version + 1, 'updatedAt' => $now, 'updatedBy' => $actor]);
+    }
     if ($action === 'delete') {
         if (!$current) throw new DomainException('Арга хэмжээ олдсонгүй. Жагсаалтаа шинэчилнэ үү.');
         if (event_registration_count($current) > 0) throw new DomainException('Хүн бүртгэгдсэн арга хэмжээг устгах боломжгүй.');

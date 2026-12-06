@@ -44,7 +44,7 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
             }
             $snapshot = $item['campaignDiscount'] ?? null;
             if (!empty($item['requestedPromotionId'])) {
-                $ruleIds = array_column(promotion_rules($current['generalSettings'] ?? []), 'id');
+                $ruleIds = array_column(active_promotion_rules($current['generalSettings'] ?? []), 'id');
                 if (!in_array($item['requestedPromotionId'], $ruleIds, true) || !empty($item['payments'])
                     || !empty($item['prepaidPending'])) throw new DomainException('Урамшууллын сонголтыг дахин шалгана уу.');
             }

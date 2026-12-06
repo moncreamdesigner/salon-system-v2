@@ -38,7 +38,7 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
     $choices = $request['choices'] ?? [];
     $ruleId = $request['promotionId'] ?? 'three-friends';
     $rule = null;
-    foreach (promotion_rules($sections['generalSettings'] ?? []) as $entry) {
+    foreach (active_promotion_rules($sections['generalSettings'] ?? []) as $entry) {
         if ($entry['id'] === $ruleId) { $rule = $entry; break; }
     }
     if (!$rule) throw new DomainException('Урамшуулал идэвхгүй эсвэл устсан байна.');
