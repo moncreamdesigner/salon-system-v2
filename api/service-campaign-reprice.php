@@ -27,7 +27,7 @@ function temporary_repair_plan(array $sections, array $request, string $cutoff):
     if ($case === '6') return temporary_split_bank_payment_plan($sections, $request, $cutoff);
     if ($case === '7' || $case === '8') return temporary_loan_payment_correction_plan($sections, $request, $case);
     if ($case === '9') return temporary_course_closure_repair($sections, $request, $cutoff);
-    if ($case === '10') return temporary_unpaid_black_friday_price_plan($sections, $request);
+    if ($case === '10') return temporary_card_black_friday_price_plan($sections, $request);
     $cases = [
         '1' => ['Хуурай үсний курс эмчилгээ', 'course', 449900, '2026-11-17'],
         '2' => ['Тэжээлийн эмчилгээ', 'single', 71900, '2026-11-18'],
@@ -264,7 +264,7 @@ function temporary_loan_payment_correction_plan(array $sections, array $request,
     return [$ci, $si, $changes, $preview, $meta];
 }
 
-function temporary_unpaid_black_friday_price_plan(array $sections, array $request): array
+function temporary_card_black_friday_price_plan(array $sections, array $request): array
 {
     $campaignDate = '2026-11-17';
     if (($request['date'] ?? '') !== $campaignDate) throw new DomainException('Black Friday-ийн огноог баталгаажуулна уу.');
@@ -274,20 +274,35 @@ function temporary_unpaid_black_friday_price_plan(array $sections, array $reques
         && empty($s['transferClosed']) && empty($s['friendVisitId']) && ($s['kind'] ?? '') === 'single'
         && ($s['service'] ?? $s['title'] ?? '') === 'Уургийн эмчилгээ'
         && ($s['date'] ?? '') === '2026-11-25' && ($s['salon'] ?? '') === 'Чингэлтэй салбар' && ($s['staff'] ?? '') === 'Номинзул'
-        && (float)($s['basePrice'] ?? 0) === 139900.0 && (float)($s['price'] ?? 0) === 139900.0 && (float)($s['balance'] ?? 0) === 139900.0
-        && empty($s['payments']) && empty($s['campaignDiscount']) && empty($s['campaignDiscountAmount']));
-    if (count($matches) !== 1) throw new DomainException('11-р сарын 25-ны төлбөр бүртгэгдээгүй нэг үйлчилгээ таарсангүй.');
+        && (float)($s['basePrice'] ?? 0) === 139900.0 && (float)($s['price'] ?? 0) === 139900.0 && (float)($s['balance'] ?? -1) === 0.0
+        && empty($s['campaignDiscount']) && empty($s['campaignDiscountAmount']));
+    if (count($matches) !== 1) throw new DomainException('11-р сарын 25-ны тохирох нэг үйлчилгээ таарсангүй.');
     $service = reset($matches);
+    $payments = (array)($service['payments'] ?? []);
+    $payment = reset($payments);
+    if (count($payments) !== 1 || !is_array($payment) || empty($payment['id']) || ($payment['method'] ?? '') !== 'card'
+        || ($payment['date'] ?? '') !== '2026-11-25' || ($payment['createdAt'] ?? '') !== '2026-11-25 19:36'
+        || (float)($payment['amount'] ?? 0) !== 139900.0 || (float)($payment['paidAmount'] ?? 0) !== 139900.0
+        || !empty($payment['bonusAmount']) || !empty($payment['internalCredit'])
+        || !empty($payment['deleted']) || !empty($payment['deletedAt']) || !empty($payment['reversedAt'])) {
+        throw new DomainException('25-ны 19:36 цагийн 139,900₮ картын төлбөр таарсангүй. Өөрчлөлт хийгээгүй.');
+    }
+    foreach ((array)($customer['creditLedger'] ?? []) as $entry) {
+        if ((string)($entry['sourceServiceId'] ?? '') === (string)$service['id']
+            || (string)($entry['targetServiceId'] ?? '') === (string)$service['id']) {
+            throw new DomainException('Энэ үйлчилгээнд холбоотой үлдэгдлийн шилжүүлэг байна. Өөрчлөлт хийгээгүй.');
+        }
+    }
     [$ci, $si, $changes, $preview] = service_campaign_reprice_plan($sections, [
         'customerId' => $customer['id'], 'serviceId' => $service['id'], 'date' => $campaignDate,
     ], $campaignDate, true);
     if ((float)$preview['percent'] !== 30.0 || (float)$preview['total'] !== 97930.0
-        || (float)$preview['balance'] !== 97930.0 || (float)$preview['paid'] !== 0.0
+        || (float)$preview['balance'] !== 0.0 || (float)$preview['paid'] !== 139900.0 || (float)$preview['overpaid'] !== 41970.0
         || strtolower((string)preg_replace('/[\s_-]+/', '', $preview['campaign'])) !== 'blackfriday') {
         throw new DomainException('Black Friday 30%, 97,930₮-ийн тооцоо таарсангүй.');
     }
-    $preview['summary'] = '80089583 · 2026-11-25 · Уургийн эмчилгээ · Black Friday 30% · Үнэ ба үлдэгдэл 139,900₮ → 97,930₮. Төлбөр нэмэхгүй. Огноо, ажилтан хэвээр.';
-    $preview['auditTitle'] = 'unpaid_service_price_corrected';
+    $preview['summary'] = '80089583 · 2026-11-25 · Уургийн эмчилгээ · Black Friday 30% · Үнэ 139,900₮ → 97,930₮. 19:36-ын 139,900₮ картын төлбөр хэвээр. Илүү төлөлт 41,970₮. Шинэ төлбөр, буцаалт хийхгүй.';
+    $preview['auditTitle'] = 'service_price_corrected_card_preserved';
     $preview['token'] = hash('sha256', json_encode(['10', $customer['id'], $service, $changes], JSON_THROW_ON_ERROR));
     return [$ci, $si, $changes, $preview, ['historicCorrection' => true]];
 }

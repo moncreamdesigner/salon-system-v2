@@ -145,13 +145,15 @@ $wrongRepair = $repair;
 $wrongRepair['customers'][0]['serviceHistory'][1]['payments'] = [['amount'=>1]];
 rejects(fn()=>temporary_repair_plan($wrongRepair, $closeReq, '2026-11-30'));
 $unpaid = $splitSections;
-$unpaidService = array_replace($splitService, ['date'=>'2026-11-25', 'staff'=>'Номинзул']);
+$cardPayment = ['id'=>'card1','date'=>'2026-11-25','createdAt'=>'2026-11-25 19:36','method'=>'card','amount'=>139900,'paidAmount'=>139900,'bonusAmount'=>0];
+$unpaidService = array_replace($splitService, ['date'=>'2026-11-25', 'staff'=>'Номинзул', 'balance'=>0, 'payments'=>[$cardPayment]]);
 $unpaid['customers'] = [['id'=>800,'phone'=>'80089583','serviceHistory'=>[$unpaidService]]];
 $unpaidRequest = ['case'=>'10','date'=>$date];
 [, , $unpaidChanges, $unpaidPreview, $unpaidMeta] = temporary_repair_plan($unpaid, $unpaidRequest, '2026-12-03');
-check($unpaidMeta['historicCorrection'] && $unpaidChanges['price'] === 97930.0 && $unpaidChanges['balance'] === 97930.0 && (float)$unpaidPreview['paid'] === 0.0);
+check($unpaidMeta['historicCorrection'] && $unpaidChanges['price'] === 97930.0 && (float)$unpaidChanges['balance'] === 0.0
+    && (float)$unpaidPreview['paid'] === 139900.0 && (float)$unpaidPreview['overpaid'] === 41970.0 && !isset($unpaidChanges['payments']));
 $fixed = array_replace($unpaidService, $unpaidChanges);
-check($fixed['date'] === $unpaidService['date'] && $fixed['staff'] === $unpaidService['staff'] && $fixed['payments'] === []);
+check($fixed['date'] === $unpaidService['date'] && $fixed['staff'] === $unpaidService['staff'] && $fixed['payments'] === [$cardPayment]);
 check($fixed['basePrice'] === 139900 && $fixed['serviceCommissionBasisVersion'] === 1);
 $unpaid['customers'][0]['serviceHistory'][0]['payments'] = [['amount'=>1000]];
 rejects(fn()=>temporary_repair_plan($unpaid, $unpaidRequest, '2026-12-03'));
