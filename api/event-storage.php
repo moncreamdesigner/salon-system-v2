@@ -116,15 +116,50 @@ function event_service_for_registration(array $customer, string $serviceId, stri
 
 function event_register_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $actor, string $now, string $today): array
 {
+    if ($eventId === '') return $events;
     $service = event_service_for_registration($customer, $serviceId, $salon);
     $serviceSalon = (string)($service['salon'] ?? '');
     if ($serviceSalon === '') throw new DomainException('Үйлчилгээний салбар сонгоно уу.');
     $customerId = (string)$customer['id'];
-    $membership = event_membership_state($events, $customerId, $today);
-    if ($membership['eventId'] !== $eventId) {
-        $events = event_assign_customer($events, $customerId, $eventId, $membership['token'], $serviceSalon, $actor, $now, $today);
+    foreach ($events as &$event) {
+        if (($event['id'] ?? '') !== $eventId || !event_accepts_registrations($event, $today)) continue;
+        $existing = null;
+        foreach ($event['registrations'] ?? [] as $index => $registration) {
+            if ((string)($registration['customerId'] ?? '') === $customerId) { $existing = $index; break; }
+        }
+        if ($existing === null) {
+            $event['registrations'][] = ['customerId' => $customerId, 'active' => true, 'version' => 1, 'salon' => $serviceSalon,
+                'eventName' => $event['name'], 'registeredAt' => $now, 'createdBy' => $actor];
+        } elseif (!event_registration_active($event['registrations'][$existing])) {
+            $registration = &$event['registrations'][$existing];
+            $registration['active'] = true;
+            $registration['salon'] = $serviceSalon;
+            $registration['updatedAt'] = $now;
+            $registration['updatedBy'] = $actor;
+            $registration['version'] = (int)($registration['version'] ?? 0) + 1;
+            unset($registration['removedAt'], $registration);
+        }
+        unset($event);
+        return event_record_service($events, $customer, $eventId, $serviceId, $salon, $today);
     }
-    return $eventId === '' ? $events : event_record_service($events, $customer, $eventId, $serviceId, $salon, $today);
+    unset($event);
+    throw new DomainException('Арга хэмжээ идэвхгүй, дууссан эсвэл устсан байна.');
+}
+
+function event_remove_registration(array $event, string $customerId, int $version, string $actor, string $now): array
+{
+    if (!empty($event['deletedAt']) || $customerId === '') throw new DomainException('Арга хэмжээний бүртгэл олдсонгүй.');
+    foreach ($event['registrations'] ?? [] as $index => $registration) {
+        if ((string)($registration['customerId'] ?? '') !== $customerId) continue;
+        $currentVersion = (int)($registration['version'] ?? 0);
+        if (!event_registration_active($registration) && ($currentVersion === $version || $currentVersion === $version + 1)) return $event;
+        if ($currentVersion !== $version) throw new DomainException('Бүртгэл өөрчлөгдсөн байна. Жагсаалтыг шинэчлээд дахин оролдоно уу.');
+        $event['registrations'][$index] = array_replace($registration, ['active' => false, 'version' => $currentVersion + 1,
+            'removedAt' => $now, 'removedBy' => $actor, 'updatedAt' => $now, 'updatedBy' => $actor]);
+        $event['version'] = (int)$event['version'] + 1;
+        return $event;
+    }
+    throw new DomainException('Арга хэмжээний бүртгэл олдсонгүй.');
 }
 
 function event_record_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $today): array
@@ -176,8 +211,10 @@ function event_history_rows(array $events, array $customers, string $salon): arr
                 'registeredOn' => substr((string)($registration['registeredAt'] ?? ''), 0, 10), 'branch' => $branch,
                 'name' => $customer['name'] ?? 'Нэргүй хэрэглэгч',
                 'phone' => $customer['phone'] ?? '', 'service' => $link['title'] ?? '',
-                'status' => $date ? 'Үйлчилгээ авсан' : (!event_registration_active($registration) ? 'Бүртгэл цуцалсан'
+                'status' => !event_registration_active($registration) ? 'Бүртгэлээс хассан' : ($date ? 'Үйлчилгээ авсан'
                     : (empty($link['id']) ? 'Үйлчилгээний холбоосгүй' : 'Үйлчилгээ аваагүй')),
+                'active' => event_registration_active($registration), 'customerId' => (string)($registration['customerId'] ?? ''),
+                'registrationVersion' => (int)($registration['version'] ?? 0),
             ];
         }
     }

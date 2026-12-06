@@ -82,7 +82,12 @@ try {
             }));
             usort($rows, static fn($a, $b) => strcmp($b['date'] ?: $b['registeredOn'], $a['date'] ?: $a['registeredOn']));
             $offset = (max(1, min(100000, (int)($_GET['page'] ?? 1))) - 1) * 20;
-            json_response(['ok' => true, 'rows' => array_slice($rows, $offset, 20), 'hasMore' => count($rows) > $offset + 20]);
+            $pageRows = array_slice($rows, $offset, 20);
+            if (($user['role'] ?? '') !== 'admin') {
+                foreach ($pageRows as &$row) unset($row['customerId'], $row['registrationVersion']);
+                unset($row);
+            }
+            json_response(['ok' => true, 'rows' => $pageRows, 'hasMore' => count($rows) > $offset + 20]);
         }
         $rows = array_values(array_filter($allRows, static fn(array $row): bool => empty($row['deletedAt'])));
         usort($rows, static fn(array $a, array $b): int => strcmp($b['startDate'] . $b['id'], $a['startDate'] . $a['id']));
@@ -97,14 +102,14 @@ try {
     $input = request_payload();
     $id = (string)($input['id'] ?? '');
     $action = (string)($input['action'] ?? 'save');
-    if (!in_array($action, ['save', 'delete', 'assign', 'toggle'], true)) throw new InvalidArgumentException('Арга хэмжээний үйлдэл буруу байна.');
+    if (!in_array($action, ['save', 'delete', 'assign', 'toggle', 'removeRegistration'], true)) throw new InvalidArgumentException('Арга хэмжээний үйлдэл буруу байна.');
     if ($action !== 'assign' && (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $id) || filter_var($input['version'] ?? null, FILTER_VALIDATE_INT) === false || (int)$input['version'] < 0)) throw new InvalidArgumentException('Арга хэмжээний дугаар/хувилбар буруу байна.');
-    if ($action === 'toggle' && !in_array($user['role'] ?? '', ['admin', 'manager'], true)) json_response(['ok' => false, 'message' => 'Арга хэмжээний төлөв солих эрхгүй байна.'], 403);
+    if (($user['role'] ?? '') !== 'admin') json_response(['ok' => false, 'message' => 'Арга хэмжээний тохиргоо, бүртгэлийг зөвхөн админ өөрчилнө.'], 403);
     $pdo->beginTransaction();
     // Use the same lock as other app-section writers, including future registration
     // mutations, so a registration and deletion cannot race each other.
     $revision = (int)$pdo->query("SELECT meta_value FROM app_meta WHERE meta_key = 'revision' FOR UPDATE")->fetchColumn();
-    if ($action === 'delete') {
+    if (in_array($action, ['delete', 'removeRegistration'], true)) {
         $settings = json_decode((string)$pdo->query("SELECT payload FROM app_sections WHERE section_key = 'generalSettings' LIMIT 1")->fetchColumn(), true);
         $code = (string)($settings['deleteCode'] ?? '1989');
         if (!hash_equals($code, (string)($input['code'] ?? ''))) throw new InvalidArgumentException('Устгах код буруу байна.');
@@ -122,7 +127,12 @@ try {
         $index = null;
         foreach ($rows as $key => $row) if ((string)$row['id'] === $id) { $index = $key; break; }
         $current = $index !== null ? $rows[$index] : null;
-        $saved = event_mutate($current, $input, $action, (string)$user['username'], $now);
+        if ($action === 'removeRegistration') {
+            if (!$current) throw new DomainException('Арга хэмжээ олдсонгүй.');
+            $saved = event_remove_registration($current, (string)($input['customerId'] ?? ''), (int)$input['version'], (string)$user['username'], $now);
+        } else {
+            $saved = event_mutate($current, $input, $action, (string)$user['username'], $now);
+        }
         if ($index === null) $rows[] = $saved; else $rows[$index] = $saved;
         $result = ['ok' => true, 'event' => event_public_row($saved)];
     }

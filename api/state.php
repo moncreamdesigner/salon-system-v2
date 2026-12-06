@@ -1042,9 +1042,8 @@ try {
                     if ($oldEventRefs[$cid][$id] !== $eventId) throw new DomainException('Өмнөх үйлчилгээний арга хэмжээний түүхийг солихгүй.');
                     continue;
                 }
-                // No key means the default (leave membership alone); an
-                // explicit empty value is the existing cancellation option.
-                if (!array_key_exists('eventParticipationId', $service)) continue;
+                // The default never changes a prior service's enrollment.
+                if ($eventId === '') continue;
                 if (!is_string($service['eventParticipationId'])) throw new DomainException('Арга хэмжээний сонголт буруу байна.');
                 $role = $user['role'] ?? '';
                 $salon = $role === 'salon' ? (string)($user['salon'] ?? '') : '';

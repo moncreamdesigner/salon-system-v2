@@ -174,4 +174,37 @@ $missingGroup['customerGroups'] = [];
 rejects(fn()=>temporary_repair_plan($missingGroup, $unpaidRequest, '2026-12-03'));
 $unpaid['customers'][0]['serviceHistory'][0]['payments'] = [['amount'=>1000]];
 rejects(fn()=>temporary_repair_plan($unpaid, $unpaidRequest, '2026-12-03'));
+
+$courseDate = '2026-12-01';
+$courseSalon = 'Хан-Уул салбар';
+$courseTitle = 'Уургийн курс эмчилгээ';
+$course = ['id'=>'dec-course', 'kind'=>'course', 'service'=>"$courseTitle /8 удаагийн оролт/", 'date'=>$courseDate, 'salon'=>$courseSalon,
+    'basePrice'=>949900, 'price'=>949900, 'balance'=>949900, 'visitsTotal'=>8, 'priceSnapshot'=>['basePrice'=>949900], 'payments'=>[], 'visits'=>[
+        ['number'=>1, 'date'=>$courseDate, 'staff'=>'Батцэцэг'], ['number'=>2, 'date'=>'2026-12-04', 'staff'=>'Бадамханд'], ['number'=>3, 'date'=>'2026-12-06', 'staff'=>'Батцэцэг'],
+    ]];
+$courseScenario = ['customers'=>[['id'=>51, 'phone'=>'99118361', 'serviceHistory'=>[$course]]],
+    'generalSettings'=>['promotionRules'=>[['id'=>'three-friends', 'name'=>'3 найз', 'type'=>'group', 'percent'=>10, 'minimumPeople'=>3, 'startDate'=>$courseDate, 'endDate'=>'']]],
+    '_serviceSettings'=>['data'=>['course'=>[['name'=>$courseTitle,'code'=>'P8','price'=>949900]]]], 'discounts'=>[]];
+$courseRequest = ['case'=>'11', 'date'=>$courseDate];
+[$ci, $si, $courseChanges, $coursePreview, $courseMeta] = temporary_repair_plan($courseScenario, $courseRequest, '2026-12-04');
+check(temporary_repair_backup($courseScenario, '11') === $courseScenario['customers'] && $ci === 0 && $si === 0);
+check($courseChanges['balance'] === 854910.0 && $courseChanges['campaignDiscountAmount'] === 94990.0 && $courseMeta['historicCorrection'] === true);
+check($courseChanges['serviceCommissionBasisVersion'] === 1 && $courseChanges['promotionSnapshot']['applied'] === true);
+foreach (['price', 'basePrice', 'date', 'visits', 'staff', 'payments', 'priceSnapshot'] as $field) check(!array_key_exists($field, $courseChanges));
+$adjustedCourse = $courseScenario;
+$adjustedCourse['customers'][0]['serviceHistory'][0] = array_replace($course, $courseChanges);
+assert_service_campaign_contracts($courseScenario, $adjustedCourse, [['51', 'dec-course']]);
+rejects(fn() => temporary_repair_plan($adjustedCourse, $courseRequest, '2026-12-04'));
+$alreadyPaid = $courseScenario;
+$alreadyPaid['customers'][0]['serviceHistory'][0]['payments'] = [['id'=>'p', 'amount'=>1]];
+rejects(fn() => temporary_repair_plan($alreadyPaid, $courseRequest, '2026-12-04'));
+$changedVisits = $courseScenario;
+$changedVisits['customers'][0]['serviceHistory'][0]['visits'][1]['staff'] = 'Өөр';
+rejects(fn() => temporary_repair_plan($changedVisits, $courseRequest, '2026-12-04'));
+$wrongRule = $courseScenario;
+$wrongRule['generalSettings']['promotionRules'][0]['startDate'] = '2026-12-02';
+rejects(fn() => temporary_repair_plan($wrongRule, $courseRequest, '2026-12-04'));
+$announcedAhead = $courseScenario;
+$announcedAhead['discounts'][] = ['id'=>'other', 'name'=>'Зарласан хямдрал', 'percent'=>30, 'startDate'=>$courseDate, 'salons'=>[$courseSalon], 'services'=>["course:P8:$courseTitle"]];
+rejects(fn() => temporary_repair_plan($announcedAhead, $courseRequest, '2026-12-04'));
 echo "temporary-repair-test: OK\n";

@@ -35,8 +35,7 @@ window.EventSettings = (() => {
   let busy = false;
   let loading = null;
   let entryNeedsLoad = true;
-  const profileDrafts = new Map();
-  const clearServiceEvent = "!clear";
+  let serviceCatalog = null;
   let reportKey = "";
   let reportSequence = 0;
   let reportCatalogLoadedAt = 0;
@@ -63,15 +62,15 @@ window.EventSettings = (() => {
   function draw() {
     const body = el("eventRows");
     if (!body) return;
-    const canToggle = typeof activeAccount !== "undefined" && ["admin", "manager"].includes(activeAccount?.role);
+    const manage = typeof activeAccount !== "undefined" && activeAccount?.role === "admin";
     body.innerHTML = rows.map(row => `<tr>
       <td><strong>${html(row.name)}</strong></td><td>${html(row.startDate)}</td><td>${html(row.endDate || "Хугацаагүй")}</td>
       <td>${Number(row.registrationCount) || 0}</td>
-      <td><div class="table-actions">
-        ${offerStatusToggle("events", row.id, row.active !== false, busy || !canToggle)}
+      <td>${manage ? `<div class="table-actions">
+        ${offerStatusToggle("events", row.id, row.active !== false, busy)}
         <button type="button" class="secondary-btn icon-action" data-event-edit="${html(row.id)}" aria-label="Засах" ${busy ? "disabled" : ""}>${editIcon()}</button>
         <button type="button" class="danger-btn icon-danger" data-event-delete="${html(row.id)}" aria-label="Устгах" ${busy || row.hasRegistrations || row.registrationCount > 0 ? "disabled" : ""} title="${row.hasRegistrations || row.registrationCount > 0 ? "Хүн бүртгэгдсэн арга хэмжээг устгах боломжгүй" : "Устгах"}">${trashIcon()}</button>
-      </div></td></tr>`).join("") || '<tr><td colspan="5">Арга хэмжээ бүртгэгдээгүй байна.</td></tr>';
+      </div>` : ""}</td></tr>`).join("") || '<tr><td colspan="5">Арга хэмжээ бүртгэгдээгүй байна.</td></tr>';
     if (el("eventFields")) el("eventFields").disabled = busy;
   }
   async function load() {
@@ -108,19 +107,22 @@ window.EventSettings = (() => {
     } finally { busy = false; draw(); }
   }
   function invalidateMembershipCache() {
-    profileDrafts.clear();
+    serviceCatalog = null;
     reportKey = "";
     reportCatalogLoadedAt = 0;
   }
   function render() {
     const form = el("eventForm");
     if (!form) return;
+    const manage = typeof activeAccount !== "undefined" && activeAccount?.role === "admin";
+    const createSection = form.closest?.(".event-create-section");
+    if (createSection) createSection.hidden = !manage;
     if (!form.dataset.bound) {
       form.dataset.bound = "1";
       reset();
       form.addEventListener("submit", event => {
         event.preventDefault();
-        if (busy) return;
+        if (busy || activeAccount?.role !== "admin") return;
         const name = el("eventName").value.trim();
         const startDate = el("eventStartDate").value;
         const endDate = el("eventEndDate").value;
@@ -131,7 +133,7 @@ window.EventSettings = (() => {
       bindOfferEndDate(el("eventStartDate"), el("eventEndDate"), el("eventUnlimited"));
       el("eventRows").addEventListener("change", event => {
         const input = event.target.closest('[data-offer-toggle="events"]');
-        if (!input || input.disabled || busy) return;
+        if (!input || input.disabled || busy || activeAccount?.role !== "admin") return;
         const row = rows.find(item => item.id === input.dataset.id);
         if (!row) return;
         const active = input.checked;
@@ -139,7 +141,7 @@ window.EventSettings = (() => {
       });
       el("eventRows").addEventListener("click", async event => {
         const button = event.target.closest("[data-event-edit], [data-event-delete]");
-        if (!button || busy) return;
+        if (!button || busy || activeAccount?.role !== "admin") return;
         const row = rows.find(item => item.id === (button.dataset.eventEdit || button.dataset.eventDelete));
         if (!row) return;
         if (button.dataset.eventEdit) {
@@ -169,49 +171,44 @@ window.EventSettings = (() => {
       void load();
     }
   }
-  async function serviceEntries(customerId) {
-    const id = String(customerId);
-    let draft = profileDrafts.get(id);
-    if (!draft) {
-      draft = { saved: "", events: [], fetchedAt: 0, loading: null };
-      profileDrafts.set(id, draft);
-    }
-    if (!draft.loading && (!draft.fetchedAt || Date.now() - draft.fetchedAt > 30000)) {
-      draft.loading = (async () => {
+  async function serviceEntries() {
+    if (!serviceCatalog || (!serviceCatalog.loading && Date.now() - serviceCatalog.fetchedAt > 30000)) {
+      const catalog = { events: [], fetchedAt: 0, loading: null };
+      serviceCatalog = catalog;
+      catalog.loading = (async () => {
         try {
-          const result = await serverApi(`events.php?customerId=${encodeURIComponent(id)}`);
-          draft.events = Array.isArray(result.events) ? result.events : [];
-          draft.saved = result.membership.eventId;
-          draft.fetchedAt = Date.now();
-        } finally { draft.loading = null; }
+          const result = await serverApi("events.php");
+          catalog.events = Array.isArray(result.events) ? result.events : [];
+          catalog.fetchedAt = Date.now();
+        } finally { catalog.loading = null; }
       })();
     }
-    if (draft.loading) await draft.loading;
-    const events = draft.events.filter(event => event.active !== false && (!event.endDate || event.endDate >= todayText()));
-    return { events, selected: events.find(event => event.id === draft.saved) };
+    const catalog = serviceCatalog;
+    if (catalog.loading) await catalog.loading;
+    return catalog.events.filter(event => event.active !== false && (!event.endDate || event.endDate >= todayText()));
   }
 
   function serviceSelection(form) {
     const select = form.querySelector("#profileServiceEvent");
     if (!select?.value || select.disabled) return undefined;
-    return select.value === clearServiceEvent ? "" : select.value;
+    return select.value;
   }
-  async function bindServicePicker(form, customerId) {
+  async function bindServicePicker(form) {
     const select = form.querySelector("#profileServiceEvent");
     if (!select) return;
-    const status = form.querySelector(".profile-service-event-status");
     select.disabled = true;
     try {
-      const { events, selected } = await serviceEntries(customerId);
+      const events = await serviceEntries();
       if (!select.isConnected) return;
       select.replaceChildren(new Option("–", ""));
       for (const event of events) select.add(new Option(event.name, event.id));
-      if (selected) select.add(new Option("Арга хэмжээний бүртгэл цуцлах", clearServiceEvent));
-      if (status) status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
       select.disabled = events.length === 0;
       if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
     } catch {
-      if (select.isConnected && status) status.textContent = "Арга хэмжээний жагсаалтыг уншиж чадсангүй.";
+      if (select.isConnected) {
+        select.replaceChildren(new Option("Жагсаалт уншигдсангүй", ""));
+        if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
+      }
     }
   }
   async function renderDashboard(force = false) {
@@ -270,6 +267,7 @@ window.EventSettings = (() => {
   }
   return {
     render, bindServicePicker, serviceSelection, invalidateMembershipCache, renderDashboard,
+    refreshRegistrations() { invalidateMembershipCache(); return load(); },
     enter() { entryNeedsLoad = true; },
     get count() { return rows.length; },
     get catalog() { return rows; },

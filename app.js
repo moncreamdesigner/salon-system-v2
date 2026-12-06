@@ -7650,7 +7650,8 @@ function renderTemporaryRepair() {
     "7. 99040277 · Зээлийн апп · 10:56",
     "8. 99040277 · Зээлийн апп · 14:44 · Black Friday",
     "9. 94001169 · Курс хаалт, 8 бараа, ажилтны урамшуулал",
-    "10. 80089583 · Үйлчилгээний үнэ ба картын дүн · Black Friday 30%"
+    "10. 80089583 · Үйлчилгээний үнэ ба картын дүн · Black Friday 30%",
+    "11. ••••8361 · Уургийн курс · 3 найз 10%"
   ];
   view.innerHTML = `<section class="panel">
     <h3>Түр засвар</h3>
@@ -7659,7 +7660,7 @@ function renderTemporaryRepair() {
     <p class="repair-backup-status" role="status"></p>
     ${labels.map((label, index) => `<form class="panel" data-repair-case="${index + 1}">
       <strong>${label}</strong>
-      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 9 ? "Үнэ ба картын дүн 97,930₮ · огноо хэвээр · үлдэгдэл, илүү төлөлт 0₮" : index === 8 ? "Курс 449,900₮ төлсөн · оролт 139,900₮ + 119,900₮ · 190,100₮-ийн бараа авсан" : index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
+      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 10 ? "2026-12-01-ний курс · 3 найз 10% · төлбөргүй · гурван оролт хэвээр" : index === 9 ? "Үнэ ба картын дүн 97,930₮ · огноо хэвээр · үлдэгдэл, илүү төлөлт 0₮" : index === 8 ? "Курс 449,900₮ төлсөн · оролт 139,900₮ + 119,900₮ · 190,100₮-ийн бараа авсан" : index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
         : index === 4 ? '<p><label><input type="checkbox" class="repair-date"> Төлбөр шилжүүлсэн өдөр 2026-11-17 мөн</label></p>' : index < 3 ? '<p><label><input type="checkbox" class="repair-date"> Үйлчилгээ авсан өдөр 2026-11-17 мөн</label></p>' : ''}
       <p class="repair-result" role="status"></p>
       <button type="button" class="secondary-btn repair-preview">Тооцоог харах</button>
@@ -7709,7 +7710,8 @@ function renderTemporaryRepair() {
         output.textContent = "Огноог эхлээд тулгана уу.";
         return;
       }
-      const request = { case: form.dataset.repairCase, date: date?.checked ? (form.dataset.repairCase === "9" ? "2026-12-03" : "2026-11-17") : "" };
+      const repairCase = form.dataset.repairCase;
+      const request = { case: repairCase, date: date?.checked ? ({ "9": "2026-12-03", "11": "2026-12-01" }[repairCase] || "2026-11-17") : "" };
       lock(true);
       output.textContent = "Шалгаж байна…";
       try {
@@ -7909,15 +7911,18 @@ function renderParticipationHistory(kind, refresh = false) {
   const events = kind === "events";
   const view = events ? "events" : "friendDiscountHistory";
   const host = document.querySelector(`[data-participation-history="${kind}"]`);
-  const source = document.querySelector("#vouchersView .voucher-log-panel");
+  // The voucher view is normally detached while either history tab is open.
+  const voucherView = virtualViews.get("vouchers")?.element || document.getElementById("vouchersView");
+  const source = voucherView?.querySelector(".voucher-log-panel");
   if (!host || !source) return;
   const scopeKey = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon]);
-  if (host.firstElementChild) {
-    if (refresh || host.dataset.scopeKey !== scopeKey) host.reloadHistory?.(1);
-    host.dataset.scopeKey = scopeKey;
+  if (host.firstElementChild && host.dataset.scopeKey === scopeKey) {
+    if (refresh) host.reloadHistory?.(1);
     return;
   }
+  if (host.firstElementChild) host.replaceChildren();
   const panel = source.cloneNode(true);
+  panel.setAttribute("aria-label", events ? "Арга хэмжээнд бүртгүүлсэн хэрэглэгчид" : "Урамшуулалд хамрагдсан хэрэглэгчид");
   host.dataset.scopeKey = scopeKey;
   panel.querySelectorAll(".native-select-proxy").forEach(node => node.remove());
   const get = id => panel.querySelector(`#${id}`);
@@ -7933,7 +7938,8 @@ function renderParticipationHistory(kind, refresh = false) {
   const all = events ? "Бүх арга хэмжээ" : "Бүх урамшуулал";
   selection.replaceChildren(new Option(all, ""));
   for (const input of [from, to, name, phone]) input.value = "";
-  const columns = ["Огноо", "Хэрэглэгч", "Утас", "Салбар", events ? "Арга хэмжээ" : "Урамшуулал", "Үйлчилгээ", ...(events ? [] : ["Хувь", "Хөнгөлсөн дүн"]), "Төлөв"];
+  const manageParticipants = events && isAdminAccount();
+  const columns = ["Огноо", "Хэрэглэгч", "Утас", "Салбар", events ? "Арга хэмжээ" : "Урамшуулал", "Үйлчилгээ", ...(events ? [] : ["Хувь", "Хөнгөлсөн дүн"]), "Төлөв", ...(manageParticipants ? ["Үйлдэл"] : [])];
   panel.querySelector("thead tr").innerHTML = columns.map(label => `<th>${label}</th>`).join("");
   host.append(panel);
   const showOptions = options => {
@@ -7958,11 +7964,34 @@ function renderParticipationHistory(kind, refresh = false) {
       const params = new URLSearchParams({ ...query, page, ...(events ? { mode: "history" } : { flat: "1" }) });
       const result = await serverApi(`${events ? "events.php" : "friend-discount-history.php"}?${params}`);
       if (!current()) return;
-      rows.innerHTML = (result.rows || []).map(row => {
+      const records = result.rows || [];
+      rows.innerHTML = records.map((row, index) => {
         const cells = [row.date || row.registeredOn || "—", row.name, row.phone, row.branch, row.label, row.service,
           ...(events ? [] : [row.percent ? `${Number(row.percent)}%` : "—", row.amount ? money(row.amount) : "—"]), row.status];
-        return `<tr>${cells.map(cell => `<td>${htmlSafe(cell || "—")}</td>`).join("")}</tr>`;
+        const action = manageParticipants ? `<td>${row.active ? `<div class="table-actions"><button type="button" class="danger-btn icon-danger" data-remove-event-member="${index}" aria-label="Бүртгэлээс хасах" title="Бүртгэлээс хасах">${trashIcon()}</button></div>` : "—"}</td>` : "";
+        return `<tr>${cells.map(cell => `<td>${htmlSafe(cell || "—")}</td>`).join("")}${action}</tr>`;
       }).join("") || `<tr><td colspan="${columns.length}" class="empty-state">Тохирох бүртгэл алга.</td></tr>`;
+      if (manageParticipants) rows.querySelectorAll("[data-remove-event-member]").forEach(button => button.addEventListener("click", async () => {
+        if (!current() || button.disabled || !isAdminAccount()) return;
+        const row = records[Number(button.dataset.removeEventMember)];
+        if (!row?.active) return;
+        button.disabled = true;
+        try {
+          const code = await requestActionCode("delete", true);
+          if (!code || !current() || !isAdminAccount()) return;
+          await serverApi("events.php", { method: "POST", body: JSON.stringify({
+            action: "removeRegistration", id: row.id, customerId: row.customerId, version: row.registrationVersion, code,
+          }) });
+          if (current()) {
+            await window.EventSettings.refreshRegistrations();
+            if (current()) void draw(page);
+          }
+          showToast("Арга хэмжээний бүртгэлээс хаслаа. Үйлчилгээ, төлбөр өөрчлөгдөөгүй.");
+        } catch (error) {
+          showToast(error.message || "Арга хэмжээний бүртгэлээс хасаж чадсангүй.", "error");
+          if (error.status === 409 && current()) void draw(page);
+        } finally { button.disabled = false; }
+      }));
       if (page > 1 || result.hasMore) {
         pagination.innerHTML = `<button class="secondary-btn" type="button" ${page === 1 ? "disabled" : ""}>Өмнөх</button>
           <span>${page}</span><button class="secondary-btn" type="button" ${result.hasMore ? "" : "disabled"}>Дараах</button>`;
@@ -13210,16 +13239,15 @@ function renderProfileServiceInlineForm(customer) {
           </label>
         `}
         ${kind === "single" && !editingItem ? `<label class="check profile-prepaid-toggle"><input type="checkbox" id="profileServicePrepaid"> Төлбөр урьдчилж төлсөн</label>` : ""}
-      </div>
-      ${!editingItem && ["single", "course"].includes(kind) ? `<div class="customer-service-grid profile-service-event-row">
+      ${!editingItem && ["single", "course"].includes(kind) ? `<div class="profile-service-event-row">
         <label for="profileServiceEvent">Арга хэмжээ
           <select class="input" id="profileServiceEvent" disabled><option value="">–</option></select>
         </label>
         ${["admin", "salon"].includes(activeAccount.role) ? `<label for="profileServicePromotion">Урамшуулал
           <select class="input" id="profileServicePromotion"><option value="">–</option></select>
         </label>` : ""}
-        <span class="profile-service-event-status" role="status"></span>
       </div>` : ""}
+      </div>
       <div class="profile-service-submit-row">
         <div id="profileServicePrice" class="profile-service-price-breakdown"></div>
         <div class="form-actions">
@@ -14628,7 +14656,7 @@ function bindProfileServiceInlineForm(customer) {
     });
   });
   enhanceNativeSelects(["profileServiceSelect", "profileServiceSalon", ...(formKind === "course" ? [] : ["profileServiceStaff", "profileServiceRoom"])]);
-  globalThis.window?.EventSettings?.bindServicePicker(form, customer.id);
+  globalThis.window?.EventSettings?.bindServicePicker(form);
   const promotion = form.querySelector("#profileServicePromotion");
   const getRule = () => promotion?.value ? servicePromotionRules().find(rule => rule.id === promotion.value) : null;
   const refreshPromotions = () => {

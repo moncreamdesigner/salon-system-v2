@@ -7879,15 +7879,13 @@ td.empty-state {
   color: var(--text);
   box-shadow: 0 8px 26px rgb(0 0 0 / .12);
 }
-.profile-service-event-row {
-  display: flex;
-  flex-wrap: wrap;
+.profile-service-row > .profile-service-event-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: end;
-  gap: 8px 12px;
 }
-.profile-service-event-row label { width: min(100%, 280px); }
-.profile-service-event-row select { width: 100%; }
-.profile-service-event-status:not(:empty) { color: var(--muted); padding-bottom: 10px; }
+.profile-service-event-row > label { min-width: 0; }
 .voucher-role-form label[hidden] { display: none; }
 .offer-tabs { margin-bottom: 16px; }
 .offer-tabs[hidden] { display: none; }

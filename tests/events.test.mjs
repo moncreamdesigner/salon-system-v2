@@ -26,7 +26,7 @@ test("event UI escapes names, prevents duplicate submits and shows registration 
 
 test("event options are read separately but saved with service registration", () => {
   assert.doesNotMatch(app, /window.EventSettings.profileCard\(customer\)/);
-  assert.match(app, /EventSettings\?\.bindServicePicker\(form, customer.id\)/);
+  assert.match(app, /EventSettings\?\.bindServicePicker\(form\)/);
   assert.match(ui, /event.endDate >= todayText\(\)/);
   assert.doesNotMatch(ui, /window\.confirm\(|action: "assign"/);
   assert.match(app, /if \(serviceEvent !== undefined\) historyItem.eventParticipationId = serviceEvent/);
@@ -59,7 +59,7 @@ test("event form creates, edits and locks registered rows without changing clien
   let stored = [{ id: "registered", version: 1, name: '<img src=x onerror="bad()">', startDate: "2026-11-01", endDate: "2026-11-30", registrationCount: 1 }];
   const posts = [];
   let askedForCode = 0;
-  const context = vm.createContext({ window: {}, document: { getElementById: element }, activeView: "events", entityId: () => "event-new", todayText: () => "2026-10-31", editIcon: () => "edit", trashIcon: () => "delete", renderInfoHeader() {}, showToast() {}, requestActionCode: async () => { askedForCode++; return "test-code"; }, serverApi: async (path, options = {}) => {
+  const context = vm.createContext({ window: {}, document: { getElementById: element }, activeView: "events", activeAccount: { role: "admin" }, entityId: () => "event-new", todayText: () => "2026-10-31", editIcon: () => "edit", trashIcon: () => "delete", renderInfoHeader() {}, showToast() {}, requestActionCode: async () => { askedForCode++; return "test-code"; }, serverApi: async (path, options = {}) => {
     if (!options.method) return { events: stored.map(row => ({ ...row })) };
     const body = JSON.parse(options.body);
     posts.push(body);
@@ -115,24 +115,19 @@ test("event choice is only read by service submission and never prompts or write
   });
   vm.runInContext(ui, context);
   const events = context.window.EventSettings;
-  const status = { textContent: "" };
   const select = { isConnected: true, disabled: true, value: "", options: [],
     replaceChildren(option) { this.options = [option]; this.value = option.value; },
     add(option) { this.options.push(option); } };
-  const form = { querySelector: selector => selector === "#profileServiceEvent" ? select : status };
-  await events.bindServicePicker(form, 12);
-  assert.equal(status.textContent, "Бүртгэлтэй: New event");
+  const form = { querySelector: selector => selector === "#profileServiceEvent" ? select : null };
+  await events.bindServicePicker(form);
   assert.equal(select.value, "");
-  assert.equal(select.options.map(row => row.value).join(','), ',latest,other,!clear');
+  assert.equal(select.options.map(row => row.value).join(','), ',latest,other');
   assert.equal(events.serviceSelection(form), undefined, "Default keeps the existing membership");
   select.value = "other";
   assert.equal(events.serviceSelection(form), "other");
-  assert.equal(status.textContent, "Бүртгэлтэй: New event", "Draft selection does not claim to be saved");
-  select.value = "!clear";
-  assert.equal(events.serviceSelection(form), "", "An explicit cancellation is distinct from the default");
-  assert.deepEqual(requests, [["events.php?customerId=12", "GET"]]);
+  assert.deepEqual(requests, [["events.php", "GET"]]);
   events.invalidateMembershipCache();
-  await events.bindServicePicker(form, 12);
+  await events.bindServicePicker(form);
   assert.equal(requests.length, 2);
 });
 
@@ -157,7 +152,24 @@ test("all offer lists use the same switch and service dropdowns reuse shared fie
   assert.match(ui, /offerStatusToggle\("events"/);
   assert.match(app, /offerStatusToggle\("promotions"/);
   assert.match(app, /offerStatusToggle\("discounts"/);
-  assert.match(app, /class="customer-service-grid profile-service-event-row"/);
+  assert.match(read("styles.css"), /\.profile-service-row > \.profile-service-event-row \{[^}]+grid-template-columns: subgrid/);
+  assert.doesNotMatch(ui, /Арга хэмжээний бүртгэл цуцлах|Бүртгэлтэй:/);
+});
+
+test("history uses the shared voucher template even when the voucher view is detached", () => {
+  const calls = [];
+  const node = { firstElementChild: {}, dataset: { scopeKey: '[1,"admin",""]' }, reloadHistory: page => calls.push(page) };
+  const context = vm.createContext({
+    activeAccount: { id: 1, role: "admin", salon: "" },
+    document: { querySelector: () => node, getElementById: () => null },
+    virtualViews: new Map([["vouchers", { element: { isConnected: false, querySelector: () => ({}) } }]])
+  });
+  vm.runInContext(app.slice(app.indexOf("function renderParticipationHistory("), app.indexOf("function setView(")), context);
+  context.renderParticipationHistory("events", true);
+  context.renderParticipationHistory("promotions", true);
+  assert.deepEqual(calls, [1, 1]);
+  assert.match(api, /\(\$user\['role'\] \?\? ''\) !== 'admin'/);
+  assert.match(app, /const manageParticipants = events && isAdminAccount\(\)/);
 });
 
 test("payment dropdown fits the greater available space and makes excess options scroll", () => {
@@ -180,7 +192,7 @@ test("unlimited events can be created without an end date and later given one", 
   element("eventName").focus = () => {};
   let stored = [];
   const posts = [];
-  const context = vm.createContext({ window: {}, document: { getElementById: element }, todayText: () => "2026-10-31", entityId: () => "unlimited", editIcon: () => "edit", trashIcon: () => "delete", activeView: "events", renderInfoHeader() {}, showToast() {}, serverApi: async (path, options = {}) => {
+  const context = vm.createContext({ window: {}, document: { getElementById: element }, todayText: () => "2026-10-31", entityId: () => "unlimited", editIcon: () => "edit", trashIcon: () => "delete", activeView: "events", activeAccount: { role: "admin" }, renderInfoHeader() {}, showToast() {}, serverApi: async (path, options = {}) => {
     if (!options.method) return { events: stored };
     const body = JSON.parse(options.body); posts.push(body);
     stored = [{ ...body, version: body.version + 1, registrationCount: 0 }];
