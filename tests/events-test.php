@@ -111,15 +111,18 @@ $atServiceSave = event_register_service([$unlimited], $profile, 'unlimited', 'si
 check_event(event_membership_state($atServiceSave, '12', $today)['eventId'] === 'unlimited', 'Saving the selected service creates the membership');
 check_event(event_history_rows($atServiceSave, ['12' => $profile], 'Salon 1')[0]['service'] === 'Test single', 'The same save links the service');
 check_event(event_register_service($atServiceSave, $profile, 'unlimited', 'single', 'Salon 1', 'admin', 'replay', $today) === $atServiceSave, 'Replaying a save does not duplicate membership or attendance');
+rejects_event(fn() => event_register_service($atServiceSave, $profile, 'unlimited', 'course', 'Salon 1', 'admin', 'saved', $today));
 $withoutSelection = event_register_service($atServiceSave, $profile, '', 'course', 'Salon 1', 'admin', 'saved', $today);
 check_event($withoutSelection === $atServiceSave, 'A new service without a choice does not affect the previous one');
 $otherForService = array_replace($unlimited, ['id' => 'other-service-event', 'name' => 'Other']);
 $two = event_register_service([...$atServiceSave, $otherForService], $profile, 'other-service-event', 'course', 'Salon 1', 'admin', 'saved', $today);
 check_event($two[0] === $atServiceSave[0], 'A new service event leaves other enrollments intact');
+check_event(event_registered_ids($two, '12', $today) === ['unlimited', 'other-service-event'], 'The picker must mark all previous active enrollments');
 $previousVersion = $two[0]['registrations'][0]['version'];
 $removed = event_remove_registration($two[0], '12', $previousVersion, 'admin', 'removed');
 check_event($removed['registrations'][0]['services'] === $two[0]['registrations'][0]['services'], 'Removal must not delete historical service links');
 check_event(event_history_rows([$removed], ['12' => $profile], 'Salon 1')[0]['status'] === 'Бүртгэлээс хассан', 'Removal must be visible in history');
+check_event(event_registered_ids([$removed, $two[1]], '12', $today) === ['other-service-event'], 'An admin removal makes the removed event selectable again');
 check_event(event_remove_registration($removed, '12', $previousVersion, 'admin', 'replay') === $removed, 'Removal replay is safe');
 rejects_event(fn() => event_remove_registration($two[0], '12', $previousVersion + 1, 'admin', 'stale'));
 rejects_event(fn() => event_register_service([$unlimited], $profile, 'unlimited', 'missing', '', 'admin', 'saved', $today));

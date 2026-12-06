@@ -5206,6 +5206,19 @@ input[type="date"].input {
   white-space: nowrap;
 }
 
+.custom-select-menu button.custom-select-registered-option {
+  position: relative;
+  padding-right: 26px;
+  opacity: 1;
+  color: var(--muted);
+}
+.custom-select-registered-option::after {
+  content: "✓";
+  position: absolute;
+  inset-inline-end: 8px;
+  color: var(--accent-dark);
+}
+
 .custom-select-menu .custom-select-submenu-toggle {
   position: relative;
   padding-right: 26px;

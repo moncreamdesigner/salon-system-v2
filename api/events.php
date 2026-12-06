@@ -96,6 +96,7 @@ try {
             $customerId = (string)$_GET['customerId'];
             event_customer($pdo, $customerId);
             $result['membership'] = event_membership_state($allRows, $customerId, $today);
+            $result['registeredEventIds'] = event_registered_ids($allRows, $customerId, $today);
         }
         json_response($result);
     }

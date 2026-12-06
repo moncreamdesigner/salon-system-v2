@@ -63,6 +63,21 @@ function event_membership_state(array $events, string $customerId, string $today
     return ['eventId' => $selected[0]['id'] ?? '', 'token' => hash('sha256', json_encode($versions, JSON_THROW_ON_ERROR))];
 }
 
+function event_registered_ids(array $events, string $customerId, string $today): array
+{
+    $ids = [];
+    foreach ($events as $event) {
+        if (!event_accepts_registrations($event, $today)) continue;
+        foreach ($event['registrations'] ?? [] as $registration) {
+            if ((string)($registration['customerId'] ?? '') === $customerId && event_registration_active($registration)) {
+                $ids[] = (string)$event['id'];
+                break;
+            }
+        }
+    }
+    return $ids;
+}
+
 function event_assign_customer(array $events, string $customerId, string $eventId, string $token, string $salon, string $actor, string $now, string $today): array
 {
     $state = event_membership_state($events, $customerId, $today);
@@ -130,7 +145,12 @@ function event_register_service(array $events, array $customer, string $eventId,
         if ($existing === null) {
             $event['registrations'][] = ['customerId' => $customerId, 'active' => true, 'version' => 1, 'salon' => $serviceSalon,
                 'eventName' => $event['name'], 'registeredAt' => $now, 'createdBy' => $actor];
-        } elseif (!event_registration_active($event['registrations'][$existing])) {
+        } elseif (event_registration_active($event['registrations'][$existing])) {
+            foreach ($event['registrations'][$existing]['services'] ?? [] as $link) {
+                if ((string)($link['id'] ?? '') === $serviceId) return $events;
+            }
+            throw new DomainException('Энэ хэрэглэгч тухайн арга хэмжээнд аль хэдийн бүртгэлтэй. «–» сонгоод дахин хадгална уу.');
+        } else {
             $registration = &$event['registrations'][$existing];
             $registration['active'] = true;
             $registration['salon'] = $serviceSalon;

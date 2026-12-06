@@ -171,37 +171,46 @@ window.EventSettings = (() => {
       void load();
     }
   }
-  async function serviceEntries() {
-    if (!serviceCatalog || (!serviceCatalog.loading && Date.now() - serviceCatalog.fetchedAt > 30000)) {
-      const catalog = { events: [], fetchedAt: 0, loading: null };
+  async function serviceEntries(customerId) {
+    const key = String(customerId);
+    if (serviceCatalog?.key !== key || (!serviceCatalog.loading && Date.now() - serviceCatalog.fetchedAt > 30000)) {
+      const catalog = { key, events: [], registered: new Set(), fetchedAt: 0, loading: null };
       serviceCatalog = catalog;
       catalog.loading = (async () => {
         try {
-          const result = await serverApi("events.php");
+          const result = await serverApi(`events.php?customerId=${encodeURIComponent(key)}`);
           catalog.events = Array.isArray(result.events) ? result.events : [];
+          catalog.registered = new Set((result.registeredEventIds || []).map(String));
           catalog.fetchedAt = Date.now();
         } finally { catalog.loading = null; }
       })();
     }
     const catalog = serviceCatalog;
     if (catalog.loading) await catalog.loading;
-    return catalog.events.filter(event => event.active !== false && (!event.endDate || event.endDate >= todayText()));
+    return { events: catalog.events.filter(event => event.active !== false && (!event.endDate || event.endDate >= todayText())), registered: catalog.registered };
   }
 
   function serviceSelection(form) {
     const select = form.querySelector("#profileServiceEvent");
-    if (!select?.value || select.disabled) return undefined;
+    if (!select?.value || select.disabled || select.selectedOptions?.[0]?.disabled) return undefined;
     return select.value;
   }
-  async function bindServicePicker(form) {
+  async function bindServicePicker(form, customerId) {
     const select = form.querySelector("#profileServiceEvent");
     if (!select) return;
     select.disabled = true;
     try {
-      const events = await serviceEntries();
+      const { events, registered } = await serviceEntries(customerId);
       if (!select.isConnected) return;
       select.replaceChildren(new Option("–", ""));
-      for (const event of events) select.add(new Option(event.name, event.id));
+      for (const event of events) {
+        const option = new Option(event.name, event.id);
+        if (registered.has(String(event.id))) {
+          option.disabled = true;
+          option.setAttribute("data-registered-option", "");
+        }
+        select.add(option);
+      }
       select.disabled = events.length === 0;
       if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
     } catch {

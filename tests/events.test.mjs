@@ -26,7 +26,7 @@ test("event UI escapes names, prevents duplicate submits and shows registration 
 
 test("event options are read separately but saved with service registration", () => {
   assert.doesNotMatch(app, /window.EventSettings.profileCard\(customer\)/);
-  assert.match(app, /EventSettings\?\.bindServicePicker\(form\)/);
+  assert.match(app, /EventSettings\?\.bindServicePicker\(form, customer.id\)/);
   assert.match(ui, /event.endDate >= todayText\(\)/);
   assert.doesNotMatch(ui, /window\.confirm\(|action: "assign"/);
   assert.match(app, /if \(serviceEvent !== undefined\) historyItem.eventParticipationId = serviceEvent/);
@@ -103,11 +103,11 @@ test("event choice is only read by service submission and never prompts or write
   const requests = [];
   const context = vm.createContext({
     window: { confirm: () => { throw new Error("Unexpected confirmation"); } },
-    Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
+    Option: class { constructor(text, value) { Object.assign(this, { text, value, disabled: false, attributes: {} }); } setAttribute(name, value) { this.attributes[name] = value; } },
     document: { getElementById: () => null }, todayText: () => "2026-10-31",
     serverApi: async (path, options = {}) => {
       requests.push([path, options.method || "GET"]);
-      return { membership: { eventId: "latest" }, events: [
+      return { registeredEventIds: ["latest"], events: [
         { id: "latest", name: "New event", endDate: "" }, { id: "other", name: "Another event", endDate: "" },
         { id: "ended", name: "Expired", endDate: "2026-10-30" }, { id: "paused", name: "Paused", active: false }
       ] };
@@ -116,18 +116,23 @@ test("event choice is only read by service submission and never prompts or write
   vm.runInContext(ui, context);
   const events = context.window.EventSettings;
   const select = { isConnected: true, disabled: true, value: "", options: [],
+    get selectedOptions() { return this.options.filter(option => option.value === this.value); },
     replaceChildren(option) { this.options = [option]; this.value = option.value; },
     add(option) { this.options.push(option); } };
   const form = { querySelector: selector => selector === "#profileServiceEvent" ? select : null };
-  await events.bindServicePicker(form);
+  await events.bindServicePicker(form, 12);
   assert.equal(select.value, "");
   assert.equal(select.options.map(row => row.value).join(','), ',latest,other');
+  assert.equal(select.options[1].disabled, true);
+  assert.ok("data-registered-option" in select.options[1].attributes);
   assert.equal(events.serviceSelection(form), undefined, "Default keeps the existing membership");
+  select.value = "latest";
+  assert.equal(events.serviceSelection(form), undefined, "A previously registered event cannot be submitted");
   select.value = "other";
   assert.equal(events.serviceSelection(form), "other");
-  assert.deepEqual(requests, [["events.php", "GET"]]);
+  assert.deepEqual(requests, [["events.php?customerId=12", "GET"]]);
   events.invalidateMembershipCache();
-  await events.bindServicePicker(form);
+  await events.bindServicePicker(form, 12);
   assert.equal(requests.length, 2);
 });
 

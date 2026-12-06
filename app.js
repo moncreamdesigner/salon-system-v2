@@ -14656,7 +14656,7 @@ function bindProfileServiceInlineForm(customer) {
     });
   });
   enhanceNativeSelects(["profileServiceSelect", "profileServiceSalon", ...(formKind === "course" ? [] : ["profileServiceStaff", "profileServiceRoom"])]);
-  globalThis.window?.EventSettings?.bindServicePicker(form);
+  globalThis.window?.EventSettings?.bindServicePicker(form, customer.id);
   const promotion = form.querySelector("#profileServicePromotion");
   const getRule = () => promotion?.value ? servicePromotionRules().find(rule => rule.id === promotion.value) : null;
   const refreshPromotions = () => {
@@ -19768,10 +19768,11 @@ function closeNativeDropdown(wrapper) {
 
 function enhanceNativeSelect(select) {
   if (!select) return;
+  const optionKey = option => `${option.value}:\u0001${option.textContent}:\u0001${option.disabled}:${option.hasAttribute("data-registered-option")}`;
   const optionSignature = Array.from(select.children)
     .map(node => node.tagName === "OPTGROUP"
-      ? `group:${node.label}\u0001${Array.from(node.children).map(option => `${option.value}:${option.textContent}`).join("\u0003")}`
-      : `option:${node.value}\u0001${node.textContent}`)
+      ? `group:${node.label}\u0001${Array.from(node.children).map(optionKey).join("\u0003")}`
+      : `option:${optionKey(node)}`)
     .join("\u0002");
   const existingProxy = select.nextElementSibling?.classList.contains("native-select-proxy")
     ? select.nextElementSibling
@@ -19825,6 +19826,10 @@ function enhanceNativeSelect(select) {
     item.dataset.value = option.value;
     item.textContent = option.textContent;
     item.disabled = option.disabled;
+    if (option.hasAttribute("data-registered-option")) {
+      item.classList.add("custom-select-registered-option");
+      item.setAttribute("aria-label", `${option.textContent} · Бүртгэлтэй`);
+    }
     if (option.hasAttribute("data-select-divider")) item.classList.add("custom-select-action-divider");
     item.classList.toggle("active", option.value === select.value);
     item.addEventListener("click", () => {
