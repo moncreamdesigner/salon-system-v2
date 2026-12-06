@@ -20,13 +20,15 @@ $scope = $role === 'salon' ? ' AND s.salon = ?' : '';
 $visitId = "JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.friendVisitId'))";
 if (($_GET['flat'] ?? '') === '1') {
     $promotionId = "JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.promotionSnapshot.id'))";
+    $historyDate = "CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.promotionSnapshot.source')) = 'prepayment'
+        THEN JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.promotionSnapshot.date')) ELSE s.service_date END";
     $clauses = ["s.kind IN ('single', 'course')", "($promotionId IS NOT NULL OR $visitId LIKE 'friend-%')"];
     $args = [];
     if ($role === 'salon') { $clauses[] = 's.salon = ?'; $args[] = $salon; }
     $from = (string)($_GET['from'] ?? '');
     $to = (string)($_GET['to'] ?? '');
-    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from)) { $clauses[] = 's.service_date >= ?'; $args[] = $from; }
-    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $to)) { $clauses[] = 's.service_date <= ?'; $args[] = $to; }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from)) { $clauses[] = "($historyDate) >= ?"; $args[] = $from; }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $to)) { $clauses[] = "($historyDate) <= ?"; $args[] = $to; }
     $name = trim((string)($_GET['name'] ?? ''));
     $phone = trim((string)($_GET['phone'] ?? ''));
     $selection = (string)($_GET['selection'] ?? '');
@@ -34,9 +36,9 @@ if (($_GET['flat'] ?? '') === '1') {
     if ($phone !== '') { $clauses[] = 'LOCATE(?, c.phone) > 0'; $args[] = $phone; }
     if ($selection !== '') { $clauses[] = "COALESCE($promotionId, 'three-friends') = ?"; $args[] = $selection; }
     $where = implode(' AND ', $clauses);
-    $query = $pdo->prepare("SELECT s.service_date, s.salon, s.payload, c.display_name, c.phone
+    $query = $pdo->prepare("SELECT $historyDate AS history_date, s.salon, s.payload, c.display_name, c.phone
         FROM app_service_entities s LEFT JOIN app_customer_entities c ON c.customer_id = s.customer_id
-        WHERE $where ORDER BY s.service_date DESC, s.customer_id DESC, s.service_id DESC LIMIT $limit OFFSET $offset");
+        WHERE $where ORDER BY history_date DESC, s.customer_id DESC, s.service_id DESC LIMIT $limit OFFSET $offset");
     $query->execute($args);
     $rows = [];
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -44,7 +46,7 @@ if (($_GET['flat'] ?? '') === '1') {
         $snapshot = $service['promotionSnapshot'] ?? null;
         $applied = $snapshot ? ($snapshot['applied'] ?? false) : ($service['campaignDiscount']['id'] ?? '') === 'friend-visit';
         $rows[] = [
-            'date' => $row['service_date'], 'branch' => $row['salon'], 'name' => $row['display_name'] ?: 'Нэргүй хэрэглэгч',
+            'date' => $row['history_date'], 'branch' => $row['salon'], 'name' => $row['display_name'] ?: 'Нэргүй хэрэглэгч',
             'phone' => $row['phone'] ?? '', 'label' => $snapshot['name'] ?? '3 найз', 'service' => $service['service'] ?? $service['title'] ?? '',
             'percent' => $applied ? (int)($snapshot['percent'] ?? $service['campaignDiscount']['percent'] ?? 0) : 0,
             'amount' => $applied ? (float)($snapshot['amount'] ?? $service['campaignDiscountAmount'] ?? 0) : 0,

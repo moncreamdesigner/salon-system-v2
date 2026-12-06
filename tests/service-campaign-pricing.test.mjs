@@ -73,6 +73,26 @@ test("promotion is quoted on the service date inside the schedule and existing e
   fields.profileServiceDate = "2026-11-07";
   assert.equal(c.profileServicePriceParts(customer).total, 100000);
 });
+test("a prepayment quote uses the receipt date and never double discounts", () => {
+  const { c, fields } = setup();
+  fields.today = "2026-11-18";
+  fields.profileServicePrepaymentDate = "2026-11-16";
+  fields.profileServicePromotion = "three-friends";
+  c.document.getElementById = id => ({ value: "0", checked: id === "profileServicePrepaid" });
+  const rule = { ...c.servicePromotionRules()[0], startDate: "2026-11-16", endDate: "2026-11-16" };
+  c.state.generalSettings = { promotionRules: [rule] };
+  const customer = { profileServiceKind: "single" };
+  const announced = c.profileServicePriceParts(customer);
+  assert.equal(announced.total, 70000);
+  assert.equal(announced.promotionSnapshot.applied, false);
+  c.state.discounts = [];
+  const quote = c.profileServicePriceParts(customer);
+  assert.equal(quote.total, 90000);
+  assert.equal(quote.promotionSnapshot.date, "2026-11-16");
+  assert.equal(quote.promotionSnapshot.source, "prepayment");
+  fields.profileServicePrepaymentDate = "2026-11-17";
+  assert.equal(c.profileServicePriceParts(customer).total, 100000);
+});
 test("only checked items in the matching kind, salon and date are discounted", () => {
   const { c, fields } = setup();
   assert.equal(c.profileServicePriceParts({ profileServiceKind: "single" }).total, 70000);

@@ -10600,6 +10600,11 @@ function isPrepaidServicePending(item = {}) {
   return item.kind === "single" && item.prepaid === true && item.prepaidPending === true;
 }
 
+function lockedPrepaymentDate(item = {}) {
+  if (!item.prepaid || !item.prepaymentDate) return "";
+  return (item.payments || []).some(payment => payment && !payment.deleted && !payment.deletedAt && !payment.reversedAt) ? "" : item.prepaymentDate;
+}
+
 function completePrepaidService(item, details, now = new Date().toISOString()) {
   if (!isPrepaidServicePending(item) || item.deleted) throw new Error("Үйлчилгээ аль хэдийн бүртгэгдсэн байна");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(details.date || "") || !details.staff || !details.salon) throw new Error("Огноо, салбар, ажилтан сонгоно уу");
@@ -12067,6 +12072,7 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
   const transferInfo = courseTransferInfo(item);
   const allowCreditTransfer = item.kind === "course" && transferInfo.unusedVisits > 0 && transferInfo.paid > 0 && !item.transferClosed;
   const allowSalary = customer?.type === "Ажилтан";
+  const receiptDate = lockedPrepaymentDate(item);
   return `
     <form class="inline-payment-form" data-history-index="${historyIndex}">
       <div class="inline-payment-grid">
@@ -12083,7 +12089,7 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
           <span class="input inline-payment-credit-balance-value">${money(creditBalance)}</span>
         </label>
         <label class="inline-payment-date-field">Огноо
-          <input class="input inline-payment-date" type="date" value="${todayText()}" required>
+          <input class="input inline-payment-date" type="date" value="${htmlSafe(receiptDate || todayText())}" ${item.prepaymentDate ? `min="${htmlSafe(item.prepaymentDate)}" max="${todayText()}"` : ""} ${receiptDate ? "readonly" : ""} required>
         </label>
         <label class="inline-payment-method-field">Төлбөрийн арга
           <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}</select>
@@ -13188,6 +13194,9 @@ function renderProfileServiceInlineForm(customer) {
         <label data-prepaid-hide>Огноо
           <input class="input" id="profileServiceDate" type="date" value="${editingItem?.date || todayText()}" required>
         </label>
+        ${kind === "single" && !editingItem ? `<label data-prepaid-show hidden>Төлбөр авсан огноо
+          <input class="input" id="profileServicePrepaymentDate" type="date" value="${todayText()}" max="${todayText()}" disabled required>
+        </label>` : ""}
         ${showSalon ? `<label>Салбар<select class="input" id="profileServiceSalon"><option value="">Салбар сонгох</option>${state.salons.map(s => `<option value="${s.name}" ${s.name === selectedSalon ? "selected" : ""}>${s.name}</option>`).join("")}</select></label>` : ""}
         ${kind === "course" ? "" : `
           <label data-prepaid-hide>Ажилтан
@@ -14378,14 +14387,15 @@ function profileServicePriceParts(customer) {
   const masterStaffFee = !prepaid && isMasterStaffName(formValue("profileServiceStaff")) ? Number(policy.masterStaffFee || 0) : 0;
   const grossTotal = basePrice + vipRoomFee + masterStaffFee;
   const salon = ["admin", "manager"].includes(activeAccount.role) ? formValue("profileServiceSalon") : activeAccount.salon;
-  const date = prepaid ? todayText() : (formValue("profileServiceDate") || todayText());
+  const date = prepaid ? (formValue("profileServicePrepaymentDate") || todayText()) : (formValue("profileServiceDate") || todayText());
   const campaign = activeCampaignDiscount(kind, item || {}, { salon, date });
   const campaignPercent = campaign ? Math.min(100, Number(campaign.percent)) : 0;
   const campaignDiscountAmount = Math.round(basePrice * campaignPercent / 100);
   const employeeDiscount = employeeDiscountPriceParts(customer, grossTotal - campaignDiscountAmount, campaign ? basePrice - campaignDiscountAmount : 0);
-  const selection = !editingItem && !prepaid ? formValue("profileServicePromotion") : "";
-  const groupRule = selection ? servicePromotionRules().find(rule => rule.id === selection && rule.type === "group" && servicePromotionDateAllowed(rule, date)) : null;
-  const groupAmount = groupRule && !campaign ? Math.round(basePrice * Number(groupRule.percent) / 100) : 0;
+  const selection = !editingItem ? formValue("profileServicePromotion") : "";
+  const directRule = selection ? servicePromotionRules().find(rule => rule.id === selection
+    && (prepaid ? eligibleServicePromotion(customer, rule, date) : rule.type === "group" && servicePromotionDateAllowed(rule, date))) : null;
+  const promotionAmount = directRule && !campaign ? Math.round(basePrice * Number(directRule.percent) / 100) : 0;
   return {
     item,
     basePrice,
@@ -14393,15 +14403,15 @@ function profileServicePriceParts(customer) {
     vipRoomFee,
     masterStaffFee,
     grossTotal,
-    campaignDiscountAmount: campaignDiscountAmount + groupAmount,
+    campaignDiscountAmount: campaignDiscountAmount + promotionAmount,
     campaignDiscount: campaign ? { id: campaign.id, name: campaign.name, percent: campaignPercent, serviceKey: serviceDiscountKey(kind, item) }
-      : groupRule ? { id: `promotion:${groupRule.id}`, name: groupRule.name, percent: Number(groupRule.percent) } : null,
-    promotionSnapshot: groupRule ? { id: groupRule.id, type: "group", name: groupRule.name, percent: Number(groupRule.percent),
-      date, applied: !campaign, amount: groupAmount, source: "individual" } : null,
-    serviceCommissionBasisVersion: campaign || groupRule ? 1 : 0,
+      : directRule ? { id: `promotion:${directRule.id}`, name: directRule.name, percent: Number(directRule.percent) } : null,
+    promotionSnapshot: directRule ? { id: directRule.id, type: directRule.type, name: directRule.name, percent: Number(directRule.percent),
+      date, applied: !campaign, amount: promotionAmount, source: prepaid ? "prepayment" : "individual" } : null,
+    serviceCommissionBasisVersion: campaign || directRule ? 1 : 0,
     employeeDiscountPercent: employeeDiscount.percent,
     employeeDiscountAmount: employeeDiscount.amount,
-    total: Math.max(0, employeeDiscount.total - groupAmount)
+    total: Math.max(0, employeeDiscount.total - promotionAmount)
   };
 }
 
@@ -14623,14 +14633,12 @@ function bindProfileServiceInlineForm(customer) {
   const getRule = () => promotion?.value ? servicePromotionRules().find(rule => rule.id === promotion.value) : null;
   const refreshPromotions = () => {
     if (!promotion) return;
-    const date = formValue("profileServiceDate") || todayText();
     const previous = promotion.value;
     const prepaid = form.querySelector("#profileServicePrepaid")?.checked;
+    const date = prepaid ? formValue("profileServicePrepaymentDate") : (formValue("profileServiceDate") || todayText());
     promotion.replaceChildren(new Option("–", ""));
-    if (!prepaid) {
-      for (const rule of servicePromotionRules().filter(rule => eligibleServicePromotion(customer, rule, date))) {
-        promotion.add(new Option(`${rule.name} · ${rule.percent}%`, rule.id));
-      }
+    for (const rule of servicePromotionRules().filter(rule => eligibleServicePromotion(customer, rule, date))) {
+      promotion.add(new Option(`${rule.name} · ${rule.percent}%`, rule.id));
     }
     if ([...promotion.options].some(option => option.value === previous)) promotion.value = previous;
     promotion.disabled = promotion.options.length === 1;
@@ -14643,8 +14651,16 @@ function bindProfileServiceInlineForm(customer) {
       field.hidden = event.target.checked;
       field.querySelectorAll("input, select").forEach(input => { input.disabled = event.target.checked; });
     });
-    updateProfileServicePrice(customer);
+    form.querySelectorAll("[data-prepaid-show]").forEach(field => {
+      field.hidden = !event.target.checked;
+      field.querySelectorAll("input, select").forEach(input => { input.disabled = !event.target.checked; });
+    });
     refreshPromotions();
+    updateProfileServicePrice(customer);
+  });
+  form.querySelector("#profileServicePrepaymentDate")?.addEventListener("change", () => {
+    refreshPromotions();
+    updateProfileServicePrice(customer);
   });
   form.querySelector(".profile-service-cancel-edit")?.addEventListener("click", () => {
     releaseDiagnosisCameraSession();
@@ -14793,6 +14809,12 @@ function bindProfileServiceInlineForm(customer) {
     if (!item) return;
     const prepaid = kind === "single" && !editingItem && form.querySelector("#profileServicePrepaid")?.checked === true;
     const date = prepaid ? "" : (formValue("profileServiceDate") || todayText());
+    const prepaymentDate = prepaid ? formValue("profileServicePrepaymentDate") : "";
+    if (prepaid && (!/^\d{4}-\d{2}-\d{2}$/.test(prepaymentDate) || prepaymentDate > todayText())) {
+      showToast("Төлбөр авсан огноог зөв оруулна уу.", "error");
+      return;
+    }
+    if (prepaid && !requireOperationalDateEditable(prepaymentDate, "нөхөж төлбөр бүртгэх")) return;
     if (!prepaid && !requireOperationalDateEditable(date, editingItem ? "засах" : "нөхөж бүртгэх")) return;
     const salon = showSalon ? formValue("profileServiceSalon") : activeAccount.salon;
     if (showSalon && !formValue("profileServiceSalon")) {
@@ -14833,7 +14855,7 @@ function bindProfileServiceInlineForm(customer) {
       paymentMethod: ""
     };
     if (prepaid) {
-      Object.assign(historyItem, { prepaid: true, prepaidPending: true, activeUntil: "", paymentFormOpen: true });
+      Object.assign(historyItem, { prepaid: true, prepaidPending: true, prepaymentDate, activeUntil: "", paymentFormOpen: true });
     }
     if (kind === "course") {
       historyItem.visitsTotal = parseVisitCount(item.visits || item.name);
@@ -15158,6 +15180,10 @@ function bindInlinePaymentForms(customer) {
       event.preventDefault();
       const historyItem = customer.serviceHistory?.[historyIndex];
       if (!historyItem) return;
+      if (historyItem.prepaymentDate && !IS_LOCAL_RUNTIME && pendingCustomerProfileUpdates.has(Number(customer.id))) {
+        showToast("Үйлчилгээ хадгалагдаж байна. Түр хүлээгээд төлбөрөө хадгална уу.");
+        return;
+      }
       historyItem.id = historyItem.id || entityId("svc");
       const methodSelect = form.querySelector(".inline-payment-method");
       const selectedMethodValue = methodSelect?.value || "";
@@ -15275,7 +15301,11 @@ function bindInlinePaymentForms(customer) {
         showToast("Ваучер эсвэл бэлгийн картаар төлөх дүн оруулна уу");
         return;
       }
-      const paidDate = form.querySelector(".inline-payment-date")?.value || todayText();
+      const paidDate = lockedPrepaymentDate(historyItem) || form.querySelector(".inline-payment-date")?.value || todayText();
+      if (historyItem.prepaymentDate && (paidDate < historyItem.prepaymentDate || paidDate > todayText())) {
+        showToast("Төлбөрийн огноо урьдчилгаа авсан өдрөөс өмнө эсвэл ирээдүйд байж болохгүй.", "error");
+        return;
+      }
       if (!requireOperationalDateEditable(paidDate, "нөхөж төлбөр бүртгэх")) return;
       const paymentId = entityId("pay");
       let referenceLabel = "";

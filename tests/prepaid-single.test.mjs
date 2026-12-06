@@ -97,6 +97,7 @@ test("existing one-time services are unchanged and the compact control does not 
   const registrationForm = helper("renderProfileServiceInlineForm");
   assert.ok(registrationForm.indexOf('id="profileServicePrepaid"') > registrationForm.indexOf('id="profileServiceRoom"'));
   assert.match(registrationForm, /id="profileServicePrepaid"> Төлбөр урьдчилж төлсөн<\/label>/);
+  assert.match(registrationForm, /data-prepaid-show hidden>Төлбөр авсан огноо/);
   assert.doesNotMatch(registrationForm, /profile-service-tab-row/);
   assert.doesNotMatch(helper("profileServiceTabsHtml"), /Урьдчилсан/);
   assert.match(app, /const date = prepaid \? ""/);
@@ -131,12 +132,12 @@ test("the real registration handler saves no staff or service date and does not 
     activeAccount: { role: "salon", salon: "Хан-Уул" }, state: { staff: [], audit: [] },
     enhanceNativeSelects: () => {}, updateProfileServicePrice: () => {},
     profileServicePriceParts: () => ({ item: { name: "Тэжээлийн эмчилгээ" }, total: 75000, basePrice: 75000 }),
-    todayText: () => "2026-11-03", formValue: () => "", standardServiceName: name => name,
+    todayText: () => "2026-11-03", formValue: id => id === "profileServicePrepaymentDate" ? "2026-11-02" : "", standardServiceName: name => name,
     entityId: kind => kind + "-1", customerCourseEntryStatus: () => null,
     customerBalance: () => 75000, auditNowText: () => "2026-11-03T09:00:00", auditActorUsername: () => "salon",
     assignDailyQueue: () => { queued++; },
     currentTreatmentFromHistory: () => { throw new Error("Pending service must not start treatment"); },
-    requireOperationalDateEditable: () => { throw new Error("Pending service has no date to backdate"); },
+    requireOperationalDateEditable: date => date === "2026-11-02",
     saveAndRefreshCustomerProfile: () => { saved++; }
   });
   vm.runInContext(helper("bindProfileServiceInlineForm"), registration);
@@ -147,6 +148,7 @@ test("the real registration handler saves no staff or service date and does not 
   const item = customer.serviceHistory[0];
   assert.equal(item.prepaidPending, true);
   assert.equal(item.date, "");
+  assert.equal(item.prepaymentDate, "2026-11-02");
   assert.equal(item.staff, "");
   assert.equal(item.staffId, null);
   assert.equal(item.balance, 75000);

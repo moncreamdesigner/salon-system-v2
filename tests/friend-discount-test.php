@@ -164,4 +164,27 @@ refuse_friend(fn() => assert_promotion_settings($invalidSettings, []));
 $newWithoutDates = $rules[1];
 $newWithoutDates['id'] = 'new-rule';
 refuse_friend(fn() => assert_promotion_settings(['promotionRules' => [$newWithoutDates]], []));
+
+$prepayBase = $sections['customers'][0]['serviceHistory'][0];
+$prepayRule = promotion_rules([])[0] + ['startDate' => '2026-12-01', 'endDate' => '2026-12-01'];
+$prepayCurrent = ['generalSettings' => ['promotionRules' => [$prepayRule]], 'discounts' => []];
+$prepaid = array_replace($prepayBase, ['date' => '', 'createdAt' => '2026-12-03', 'prepaid' => true,
+    'prepaidPending' => true, 'prepaymentDate' => '2026-12-01', 'campaignDiscountAmount' => 10000,
+    'price' => 90000, 'balance' => 90000, 'serviceCommissionBasisVersion' => 1,
+    'campaignDiscount' => ['id' => 'promotion:three-friends', 'name' => '3 найз', 'percent' => 10],
+    'promotionSnapshot' => ['id' => 'three-friends', 'name' => '3 найз', 'type' => 'group', 'percent' => 10,
+        'applied' => true, 'amount' => 10000, 'date' => '2026-12-01', 'source' => 'prepayment']]);
+$wrapNew = static fn(array $row): array => ['customers' => [['id' => 1, 'serviceHistory' => [$row]]]];
+assert_service_campaign_contracts($prepayCurrent, $wrapNew($prepaid), [], $role, '2026-12-03');
+refuse_friend(fn() => assert_service_campaign_contracts($prepayCurrent, $wrapNew(array_replace($prepaid, ['prepaymentDate' => '2026-12-02'])), [], $role, '2026-12-03'));
+refuse_friend(fn() => assert_service_campaign_contracts($prepayCurrent, $wrapNew($prepaid), [], $role, '2026-12-05'));
+$firstPrepay = $prepaid;
+$firstPrepay['promotionSnapshot']['id'] = 'first-service';
+$firstPrepay['promotionSnapshot']['type'] = 'first';
+$firstPrepay['promotionSnapshot']['name'] = 'Анхны үйлчилгээ';
+$firstPrepay['campaignDiscount'] = ['id' => 'promotion:first-service', 'name' => 'Анхны үйлчилгээ', 'percent' => 10];
+$firstCurrent = ['generalSettings' => ['promotionRules' => [promotion_rules([])[1] + ['startDate' => '2026-12-01', 'endDate' => '']]], 'discounts' => []];
+assert_service_campaign_contracts($firstCurrent, $wrapNew($firstPrepay), [], $role, '2026-12-03');
+$firstCurrent += $wrapNew(array_replace($prepayBase, ['id' => 'old', 'date' => '2026-11-28']));
+refuse_friend(fn() => assert_service_campaign_contracts($firstCurrent, $wrapNew($firstPrepay), [], $role, '2026-12-03'));
 echo "friend-discount-test: OK\n";

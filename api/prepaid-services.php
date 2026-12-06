@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/promotion-rules.php';
 
 function prepaid_service_pending(array $item): bool
 {
@@ -11,13 +12,13 @@ function prepaid_service_completing(array $old, array $new): bool
     return prepaid_service_pending($old) && ($new['prepaid'] ?? false) === true && ($new['prepaidPending'] ?? null) === false;
 }
 
-function assert_prepaid_services_preserved(array $current, array $incoming, array $user = [], array $verifiedCampaignTargets = []): void
+function assert_prepaid_services_preserved(array $current, array $incoming, array $user = [], array $verifiedCampaignTargets = [], ?string $today = null): void
 {
     $oldCustomers = [];
     foreach ((array)($current['customers'] ?? []) as $customer) {
         if (is_array($customer)) $oldCustomers[(string)($customer['id'] ?? '')] = $customer;
     }
-    $today = (new DateTimeImmutable('today', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d');
+    $today ??= (new DateTimeImmutable('today', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d');
     foreach ((array)($incoming['customers'] ?? []) as $customer) {
         if (!is_array($customer)) continue;
         $oldServices = [];
@@ -27,9 +28,35 @@ function assert_prepaid_services_preserved(array $current, array $incoming, arra
         foreach ((array)($customer['serviceHistory'] ?? []) as $item) {
             if (!is_array($item)) continue;
             $old = $oldServices[(string)($item['id'] ?? '')] ?? null;
-            if (empty($item['prepaid']) && empty($old['prepaid'])) continue;
+            if (empty($item['prepaid']) && empty($old['prepaid'])) {
+                if (!empty($item['prepaymentDate'])) throw new DomainException('Урьдчилгаа төлбөрийн огноог зөвхөн урьдчилсан үйлчилгээнд тохируулна.');
+                continue;
+            }
             if (($item['prepaid'] ?? false) !== true || ($item['kind'] ?? '') !== 'single' || !is_bool($item['prepaidPending'] ?? null)) {
                 throw new DomainException('Урьдчилсан үйлчилгээний төлөв буруу байна.');
+            }
+            $receiptDate = $item['prepaymentDate'] ?? null;
+            if ($old && $receiptDate !== ($old['prepaymentDate'] ?? null)) {
+                throw new DomainException('Анх бүртгэсэн урьдчилгаа төлбөрийн огноог өөрчлөхгүй.');
+            }
+            if ($receiptDate !== null) {
+                if (!promotion_calendar_date_valid($receiptDate) || (!$old && !promotion_service_date_editable($current['generalSettings'] ?? [], $receiptDate, $today))) {
+                    throw new DomainException('Урьдчилгаа төлбөр авсан огноог зөв оруулна уу.');
+                }
+                $activePayments = static fn($record) => array_values(array_filter($record['payments'] ?? [], static fn($pay) =>
+                    is_array($pay) && empty($pay['deleted']) && empty($pay['deletedAt']) && empty($pay['reversedAt'])));
+                $before = $activePayments($old ?? []);
+                $after = $activePayments($item);
+                if (!$before && $after && ($after[0]['date'] ?? '') !== $receiptDate) {
+                    throw new DomainException('Эхний төлбөрийг урьдчилгаа авсан огноогоор бүртгэнэ үү.');
+                }
+                $priorIds = array_map('strval', array_column($before, 'id'));
+                foreach ($after as $pay) {
+                    if (!in_array((string)($pay['id'] ?? ''), $priorIds, true)
+                        && (!promotion_calendar_date_valid($pay['date'] ?? null) || $pay['date'] < $receiptDate || $pay['date'] > $today)) {
+                        throw new DomainException('Төлбөрийн огноо урьдчилгаа авсан өдрөөс өмнө эсвэл ирээдүйд байж болохгүй.');
+                    }
+                }
             }
             if (prepaid_service_pending($item)) {
                 if (!empty($item['date']) || !empty($item['staff']) || !empty($item['staffId']) || !empty($item['performedSalon'])) {

@@ -7417,7 +7417,8 @@ td.empty-state {
   transform-origin: top;
 }
 
-.profile-inline-service-form [data-prepaid-hide][hidden] {
+.profile-inline-service-form [data-prepaid-hide][hidden],
+.profile-inline-service-form [data-prepaid-show][hidden] {
   display: none !important;
 }
 

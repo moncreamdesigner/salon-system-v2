@@ -2,25 +2,43 @@
 declare(strict_types=1);
 require_once __DIR__ . '/friend-discount.php';
 
-function assert_individual_group_promotion(array $current, array $customer, array $item, array $user, string $day): void
+function assert_direct_service_promotion(array $current, array $customer, array $item, array $user, string $day): void
 {
+    $source = $item['promotionSnapshot']['source'] ?? '';
+    $prepayment = $source === 'prepayment';
     if (!empty($item['payments']) || !empty($item['visits']) || !empty($item['requestedPromotionId'])
-        || !empty($item['friendVisitId']) || ($item['promotionSnapshot']['type'] ?? '') !== 'group') {
-        throw new DomainException('Хамтын ирэлтийн урамшууллыг шинэ төлбөргүй үйлчилгээнд сонгоно уу.');
+        || !empty($item['friendVisitId']) || (!$prepayment && ($item['promotionSnapshot']['type'] ?? '') !== 'group')
+        || ($prepayment && (($item['kind'] ?? '') !== 'single' || ($item['prepaid'] ?? false) !== true
+            || ($item['prepaidPending'] ?? false) !== true || !empty($item['date']) || !promotion_calendar_date_valid($item['prepaymentDate'] ?? null)))) {
+        throw new DomainException('Урамшууллыг шинэ, төлбөр нь бүртгэгдээгүй үйлчилгээнд сонгоно уу.');
     }
     $draft = $item;
     unset($draft['promotionSnapshot'], $draft['campaignDiscount'], $draft['campaignDiscountAmount'], $draft['serviceCommissionBasisVersion']);
+    $priorServices = [];
+    if ($prepayment) {
+        // Quote the pending contract on the actual receipt date without
+        // assigning a fulfillment date or employee to the persisted service.
+        $draft['date'] = $item['prepaymentDate'];
+        unset($draft['prepaid'], $draft['prepaidPending']);
+        foreach ($current['customers'] ?? [] as $storedCustomer) {
+            if ((string)($storedCustomer['id'] ?? '') !== (string)($customer['id'] ?? '')) continue;
+            $priorServices = $storedCustomer['serviceHistory'] ?? [];
+            $customer['birthMonthDay'] = $storedCustomer['birthMonthDay'] ?? '';
+            break;
+        }
+    }
     $base = (float)($draft['basePrice'] ?? 0);
     $extras = ($draft['kind'] ?? '') === 'single' ? (float)($draft['vipRoomFee'] ?? 0) + (float)($draft['masterStaffFee'] ?? 0) : 0;
     $draft['balance'] = max(0, $base + $extras - (float)($draft['employeeDiscountAmount'] ?? 0));
     $draft['price'] = ($draft['kind'] ?? '') === 'course' ? $base : $draft['balance'];
-    $customer['serviceHistory'] = [$draft];
+    $customer['serviceHistory'] = [...$priorServices, $draft];
     $current['customers'] = [$customer];
     $plan = friend_discount_plan($current, [
         'customerId' => $customer['id'] ?? '', 'serviceId' => $draft['id'] ?? '',
         'promotionId' => $item['promotionSnapshot']['id'] ?? '', 'individualGroup' => true, 'phones' => [],
     ], $user, $day);
     $expected = $plan['updates'][0][2];
+    if ($prepayment) $expected['promotionSnapshot']['source'] = 'prepayment';
     $expectedPrice = ($draft['kind'] ?? '') === 'course' ? $base : (float)($expected['price'] ?? $draft['price']);
     if (($item['promotionSnapshot'] ?? null) != $expected['promotionSnapshot']
         || ($item['campaignDiscount'] ?? null) != ($expected['campaignDiscount'] ?? null)
@@ -72,8 +90,8 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
                 continue;
             }
             $snapshot = $item['campaignDiscount'] ?? null;
-            if (($item['promotionSnapshot']['source'] ?? '') === 'individual') {
-                assert_individual_group_promotion($current, $customer, $item, $user, $day ?? friend_discount_day());
+            if (in_array($item['promotionSnapshot']['source'] ?? '', ['individual', 'prepayment'], true)) {
+                assert_direct_service_promotion($current, $customer, $item, $user, $day ?? friend_discount_day());
                 continue;
             }
             if (!empty($item['requestedPromotionId'])) {
@@ -93,7 +111,7 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
                 continue;
             }
             $discount = is_array($snapshot) ? ($discounts[(string)($snapshot['id'] ?? '')] ?? null) : null;
-            $date = substr((string)(!empty($item['prepaidPending']) ? ($item['createdAt'] ?? '') : ($item['date'] ?? '')), 0, 10);
+            $date = substr((string)(!empty($item['prepaidPending']) ? ($item['prepaymentDate'] ?? $item['createdAt'] ?? '') : ($item['date'] ?? '')), 0, 10);
             $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
             $key = (string)($snapshot['serviceKey'] ?? '');
             $parts = explode(':', $key, 3);
