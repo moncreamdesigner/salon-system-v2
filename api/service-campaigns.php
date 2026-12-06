@@ -77,9 +77,14 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
                 continue;
             }
             if (!empty($item['requestedPromotionId'])) {
-                $ruleIds = array_column(active_promotion_rules($current['generalSettings'] ?? []), 'id');
+                $today = $day ?? friend_discount_day();
+                $serviceDate = (string)($item['date'] ?? '');
+                $settings = $current['generalSettings'] ?? [];
+                $ruleIds = array_column(array_filter(active_promotion_rules($settings), static fn($rule) => promotion_rule_available_on($rule, $serviceDate, $today)), 'id');
                 if (!in_array($item['requestedPromotionId'], $ruleIds, true) || !empty($item['payments'])
-                    || !empty($item['prepaidPending'])) throw new DomainException('Урамшууллын сонголтыг дахин шалгана уу.');
+                    || !empty($item['prepaidPending']) || !promotion_service_date_editable($settings, $serviceDate, $today)) {
+                    throw new DomainException('Урамшууллын сонголт эсвэл үйлчилгээний огноог дахин шалгана уу.');
+                }
             }
             if (!empty($item['friendVisitId']) || !empty($item['promotionSnapshot']) || ($snapshot['id'] ?? '') === 'friend-visit'
                 || str_starts_with((string)($snapshot['id'] ?? ''), 'promotion:')) throw new DomainException('Урамшууллыг серверээр баталгаажуулна уу.');

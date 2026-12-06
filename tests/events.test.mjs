@@ -207,12 +207,35 @@ test("unlimited events can be created without an end date and later given one", 
   assert.equal(posts[0].endDate, "");
   assert.match(element("eventRows").innerHTML, /Хугацаагүй/);
   await element("eventRows").handlers.click({ target: { closest: () => ({ dataset: { eventEdit: "unlimited" } }) } });
-  element("eventUnlimited").handlers.change({ target: { checked: false } });
+  element("eventUnlimited").checked = false;
+  element("eventUnlimited").handlers.change();
   assert.equal(element("eventEndDate").disabled, false);
   element("eventEndDate").value = "2026-11-30";
   element("eventForm").handlers.submit({ preventDefault() {} }); await tick();
   assert.equal(posts[1].endDate, "2026-11-30");
   assert.equal(posts[1].id, "unlimited");
+});
+
+test("promotions share the event end-date control, require a start and disable the end only when unlimited", () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext(ui, context);
+  const element = fakeElements(["start", "end", "unlimited"]);
+  element("start").value = "2026-12-01";
+  element("unlimited").checked = true;
+  context.bindOfferEndDate(element("start"), element("end"), element("unlimited"), { requireEnd: true });
+  assert.equal(element("end").disabled, true);
+  assert.equal(element("end").min, "2026-12-01");
+  element("unlimited").checked = false;
+  element("unlimited").handlers.change();
+  assert.equal(element("end").disabled, false);
+  assert.equal(element("end").required, true);
+  element("end").value = "2026-12-06";
+  element("unlimited").checked = true;
+  element("unlimited").handlers.change();
+  assert.equal(element("end").value, "");
+  assert.match(app, /class="event-form-fields promotion-rule-period"/);
+  assert.match(app, /name="startDate" type="date" required/);
+  assert.match(app, /bindOfferEndDate\(start, end, unlimited, \{ requireEnd: true \}\)/);
 });
 
 test("event UI uses Mongolian labels and requires only the start date", () => {

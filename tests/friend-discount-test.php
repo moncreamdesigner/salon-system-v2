@@ -130,4 +130,38 @@ assert_service_campaign_contracts($newContext, ['customers' => [$announcedCustom
 $badCampaign = $newContext;
 $badCampaign['discounts'][0]['services'][] = "single:one:$one";
 refuse_friend(fn() => assert_service_campaign_contracts($badCampaign, $newRegistration, [], $role, $today));
+
+$scheduled = $sections;
+$rules = promotion_rules([]);
+$rules[0] += ['startDate' => '2026-11-29', 'endDate' => '2026-11-30'];
+$scheduled['generalSettings'] = ['promotionRules' => $rules];
+assert_promotion_settings($scheduled['generalSettings'], []);
+foreach (['2026-11-29', '2026-11-30'] as $date) {
+    $scheduled['customers'][0]['serviceHistory'][0]['date'] = $date;
+    $scheduledPlan = friend_discount_plan($scheduled, $individual, $role, $today);
+    expect_friend($scheduledPlan['rows'][0]['total'] === 90000.0 && $scheduledPlan['updates'][0][2]['promotionSnapshot']['date'] === $date);
+    [$scheduleCustomers] = friend_discount_apply($scheduled['customers'], $scheduledPlan);
+    assert_service_campaign_contracts(array_diff_key($scheduled, ['customers' => true]), ['customers' => [$scheduleCustomers[0]]], [], $role, $today);
+}
+foreach (['2026-11-28', '2026-12-01', '2026-12-02'] as $date) {
+    $scheduled['customers'][0]['serviceHistory'][0]['date'] = $date;
+    refuse_friend(fn() => friend_discount_plan($scheduled, $individual, $role, $today));
+}
+$scheduled['generalSettings']['promotionRules'][0]['endDate'] = '';
+$scheduled['customers'][0]['serviceHistory'][0]['date'] = $today;
+expect_friend(friend_discount_plan($scheduled, $individual, $role, $today)['rows'][0]['total'] === 90000.0);
+$scheduled['generalSettings']['promotionRules'][0]['startDate'] = '2026-11-01';
+$scheduled['customers'][0]['serviceHistory'][0]['date'] = '2026-11-27';
+refuse_friend(fn() => friend_discount_plan($scheduled, $individual, $role, $today));
+$legacy = $sections;
+$legacy['customers'][0]['serviceHistory'][0]['date'] = '2026-11-30';
+refuse_friend(fn() => friend_discount_plan($legacy, $individual, $role, $today));
+$invalidSettings = $scheduled['generalSettings'];
+$invalidSettings['promotionRules'][0]['endDate'] = '2026-10-31';
+refuse_friend(fn() => assert_promotion_settings($invalidSettings, []));
+$invalidSettings['promotionRules'][0]['endDate'] = '2026-11-31';
+refuse_friend(fn() => assert_promotion_settings($invalidSettings, []));
+$newWithoutDates = $rules[1];
+$newWithoutDates['id'] = 'new-rule';
+refuse_friend(fn() => assert_promotion_settings(['promotionRules' => [$newWithoutDates]], []));
 echo "friend-discount-test: OK\n";

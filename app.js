@@ -7838,17 +7838,29 @@ function renderPromotionSettings() {
       `<option value="${key}" ${key === (editing?.type || "group") ? "selected" : ""}>${text}</option>`).join("")}</select></label>
     <label>Хувь %<input class="input" name="percent" type="number" min="1" max="100" required value="${editing?.percent ?? 10}"></label>
     <label>Хүний доод тоо<input class="input" name="minimumPeople" type="number" min="2" max="20" value="${editing?.minimumPeople > 1 ? editing.minimumPeople : 3}"></label>
-    ${editing ? '<button class="secondary-btn" type="button" data-promotion-cancel>Болих</button>' : ""}
-    <button type="submit" class="primary-btn">${editing ? "Хадгалах" : "Нэмэх"}</button>
+    <fieldset class="event-form-fields promotion-rule-period">
+      <label>Эхлэх огноо<input class="input" name="startDate" type="date" required value="${htmlSafe(editing ? (editing.startDate || "") : todayText())}"></label>
+      <label>Дуусах огноо<input class="input" name="endDate" type="date" value="${htmlSafe(editing?.endDate || "")}"></label>
+      <label class="event-unlimited"><input name="unlimited" type="checkbox" ${editing?.endDate ? "" : "checked"}> Хугацаагүй</label>
+      <div class="form-actions">
+        ${editing ? '<button class="secondary-btn" type="button" data-promotion-cancel>Болих</button>' : ""}
+        <button type="submit" class="primary-btn">${editing ? "Хадгалах" : "Нэмэх"}</button>
+      </div>
+    </fieldset>
   </form>` : ""}<div class="table-wrap voucher-log-table-wrap">
-    <table class="voucher-log-table"><thead><tr><th>Нэр</th><th>Нөхцөл</th><th>Хувь</th><th>Хүний доод тоо</th>${authorized ? "<th>Үйлдэл</th>" : ""}</tr></thead>
+    <table class="voucher-log-table"><thead><tr><th>Нэр</th><th>Нөхцөл</th><th>Хувь</th><th>Хүний доод тоо</th><th>Эхлэх огноо</th><th>Дуусах огноо</th>${authorized ? "<th>Үйлдэл</th>" : ""}</tr></thead>
     <tbody>${rules.map(rule => `<tr><td>${htmlSafe(rule.name)}</td><td>${promotionTypes[rule.type] || "—"}</td><td>${Number(rule.percent)}%</td><td>${Number(rule.minimumPeople)}</td>
+      <td>${htmlSafe(rule.startDate || "Тохируулаагүй")}</td><td>${htmlSafe(rule.startDate ? (rule.endDate || "Хугацаагүй") : "—")}</td>
       ${authorized ? `<td><div class="table-actions">${offerStatusToggle("promotions", rule.id, rule.active !== false, Boolean(editing))}<button class="secondary-btn icon-action" type="button" data-promotion-edit="${htmlSafe(rule.id)}" aria-label="Засах">${editIcon()}</button>
       <button class="danger-btn icon-danger" type="button" data-promotion-delete="${htmlSafe(rule.id)}" aria-label="Устгах">${trashIcon()}</button></div></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   if (!authorized) return;
   const form = host.querySelector("form");
   const type = form.elements.namedItem("type");
   const minimum = form.elements.namedItem("minimumPeople");
+  const start = form.elements.namedItem("startDate");
+  const end = form.elements.namedItem("endDate");
+  const unlimited = form.elements.namedItem("unlimited");
+  bindOfferEndDate(start, end, unlimited, { requireEnd: true });
   const toggleMinimum = () => { minimum.disabled = type.value !== "group"; minimum.closest("label").hidden = minimum.disabled; };
   enhanceNativeSelects([type.id]);
   toggleMinimum();
@@ -7863,8 +7875,15 @@ function renderPromotionSettings() {
     event.preventDefault();
     const name = form.elements.namedItem("name").value.trim();
     if (!name) return;
+    const startDate = start.value;
+    const endDate = unlimited.checked ? "" : end.value;
+    if (!startDate || (!unlimited.checked && !endDate) || (endDate && endDate < startDate)) {
+      showToast("Урамшууллын эхлэх, дуусах огноог зөв оруулна уу.", "error");
+      return;
+    }
     const row = { id: editing?.id || entityId("promotion"), name, type: type.value, active: editing?.active !== false,
-      percent: Number(form.elements.namedItem("percent").value), minimumPeople: type.value === "group" ? Number(minimum.value) : 1 };
+      percent: Number(form.elements.namedItem("percent").value), minimumPeople: type.value === "group" ? Number(minimum.value) : 1,
+      startDate, endDate };
     save(editing ? rules.map(rule => rule.id === editing.id ? row : rule) : [...rules, row]);
   });
   host.querySelector("[data-promotion-cancel]")?.addEventListener("click", () => { promotionRuleEditing = ""; renderPromotionSettings(); });
@@ -12090,14 +12109,22 @@ function currentServicePromotionReview(customer) {
   if (!item) return null;
   const rule = servicePromotionRules().find(entry => entry.id === item.requestedPromotionId);
   return { serviceId: String(item.id), rule: rule || { id: item.requestedPromotionId, name: "Урамшуулал", minimumPeople: 1 },
-    unavailable: !rule || rule.active === false };
+    unavailable: !rule || !servicePromotionDateAllowed(rule, item.date) };
+}
+
+function servicePromotionDateAllowed(rule, date) {
+  const today = todayText();
+  if (rule.active === false || !date || date > today || !isOperationalDateEditable(date)) return false;
+  if (!rule.startDate) return date === today;
+  return rule.startDate <= date && (!rule.endDate || date <= rule.endDate);
 }
 
 function eligibleServicePromotion(customer, rule, date) {
-  if (rule.active === false) return false;
+  if (!servicePromotionDateAllowed(rule, date)) return false;
   const history = customer.serviceHistory || [];
   if (rule.type === "first") return !history.some(row => (row.promotionSnapshot?.type === "first" && row.promotionSnapshot.applied)
-    || (!row.deleted && !row.deletedAt && ((row.kind === "single" && row.date && !row.prepaidPending) || (row.kind === "course" && row.visits?.length))));
+    || (!row.deleted && !row.deletedAt && ((row.kind === "single" && row.date && row.date <= date && !row.prepaidPending)
+      || (row.kind === "course" && row.visits?.some(visit => visit.date && visit.date <= date && !visit.deleted && !visit.deletedAt)))));
   if (rule.type === "birthday") return customer.birthMonthDay === date.slice(5)
     && !history.some(row => row.promotionSnapshot?.type === "birthday" && row.promotionSnapshot.applied && row.promotionSnapshot.date?.slice(0, 4) === date.slice(0, 4));
   return rule.type === "group";
@@ -13077,7 +13104,7 @@ function profileServiceTabsHtml(kind) {
 
 function renderServicePromotionReview(review) {
   return `<form id="profileServiceForm" class="profile-inline-service-form" data-promotion-review>
-    <strong>${htmlSafe(review.rule.name)}${review.unavailable ? " · Идэвхгүй" : ` · ${Number(review.rule.percent)}%`}</strong>
+    <strong>${htmlSafe(review.rule.name)}${review.unavailable ? " · Үйлчлэхгүй" : ` · ${Number(review.rule.percent)}%`}</strong>
     <div class="friend-discount-fields">
       <div class="friend-discount-quote" hidden></div>
       <div class="friend-discount-actions">
@@ -14355,8 +14382,8 @@ function profileServicePriceParts(customer) {
   const campaignPercent = campaign ? Math.min(100, Number(campaign.percent)) : 0;
   const campaignDiscountAmount = Math.round(basePrice * campaignPercent / 100);
   const employeeDiscount = employeeDiscountPriceParts(customer, grossTotal - campaignDiscountAmount, campaign ? basePrice - campaignDiscountAmount : 0);
-  const selection = !editingItem && !prepaid && date === todayText() ? formValue("profileServicePromotion") : "";
-  const groupRule = selection ? servicePromotionRules().find(rule => rule.id === selection && rule.type === "group" && rule.active !== false) : null;
+  const selection = !editingItem && !prepaid ? formValue("profileServicePromotion") : "";
+  const groupRule = selection ? servicePromotionRules().find(rule => rule.id === selection && rule.type === "group" && servicePromotionDateAllowed(rule, date)) : null;
   const groupAmount = groupRule && !campaign ? Math.round(basePrice * Number(groupRule.percent) / 100) : 0;
   return {
     item,
@@ -14599,7 +14626,7 @@ function bindProfileServiceInlineForm(customer) {
     const previous = promotion.value;
     const prepaid = form.querySelector("#profileServicePrepaid")?.checked;
     promotion.replaceChildren(new Option("–", ""));
-    if (!prepaid && date === todayText()) {
+    if (!prepaid) {
       for (const rule of servicePromotionRules().filter(rule => eligibleServicePromotion(customer, rule, date))) {
         promotion.add(new Option(`${rule.name} · ${rule.percent}%`, rule.id));
       }

@@ -890,7 +890,7 @@ try {
     if (is_array($sections['generalSettings'] ?? null) && array_key_exists('promotionRules', $sections['generalSettings'])) {
         if (($sections['generalSettings']['promotionRules'] ?? null) !== ($currentSections['generalSettings']['promotionRules'] ?? null)
             && ($user['role'] ?? '') !== 'admin') throw new DomainException('Урамшууллын тохиргоог зөвхөн админ өөрчилнө.');
-        assert_promotion_settings($sections['generalSettings']);
+        assert_promotion_settings($sections['generalSettings'], $currentSections['generalSettings'] ?? []);
     } elseif (isset($sections['generalSettings']) && isset($currentSections['generalSettings']['promotionRules'])) {
         $sections['generalSettings']['promotionRules'] = $currentSections['generalSettings']['promotionRules'];
     }

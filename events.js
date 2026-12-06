@@ -8,6 +8,26 @@ function offerStatusToggle(kind, id, active, disabled = false) {
   </label>`;
 }
 
+function syncOfferEndDate(start, end, unlimited, { requireEnd = false, clear = false } = {}) {
+  if (!end || !unlimited) return;
+  end.min = start?.value || "";
+  end.disabled = unlimited.checked;
+  end.required = requireEnd && !unlimited.checked;
+  if (clear && unlimited.checked) end.value = "";
+}
+
+function bindOfferEndDate(start, end, unlimited, options = {}) {
+  if (!end || !unlimited) return;
+  const sync = () => syncOfferEndDate(start, end, unlimited, options);
+  start?.addEventListener("change", sync);
+  unlimited.addEventListener("change", () => syncOfferEndDate(start, end, unlimited, { ...options, clear: true }));
+  end.addEventListener("change", () => {
+    if (!options.requireEnd) unlimited.checked = !end.value;
+    sync();
+  });
+  sync();
+}
+
 window.EventSettings = (() => {
   let rows = [];
   let editing = null;
@@ -31,11 +51,11 @@ window.EventSettings = (() => {
     editing = null;
     draftId = entityId("event");
     el("eventForm")?.reset();
+    if (el("eventStartDate")) el("eventStartDate").value = todayText();
     if (el("eventUnlimited")) {
       el("eventUnlimited").checked = true;
-      el("eventEndDate").disabled = true;
+      syncOfferEndDate(el("eventStartDate"), el("eventEndDate"), el("eventUnlimited"), { clear: true });
     }
-    if (el("eventStartDate")) el("eventStartDate").value = todayText();
     if (el("eventSubmit")) el("eventSubmit").textContent = "Нэмэх";
     if (el("eventCancel")) el("eventCancel").hidden = true;
   }
@@ -104,13 +124,7 @@ window.EventSettings = (() => {
         void mutate({ action: "save", id: editing?.id || draftId, version: editing?.version || 0, name, startDate, endDate }, editing ? "Арга хэмжээ шинэчлэгдлээ" : "Арга хэмжээ нэмэгдлээ");
       });
       el("eventCancel").addEventListener("click", reset);
-      el("eventUnlimited")?.addEventListener("change", event => {
-        el("eventEndDate").disabled = event.target.checked;
-        if (event.target.checked) el("eventEndDate").value = "";
-      });
-      el("eventEndDate").addEventListener("change", () => {
-        if (el("eventUnlimited")) el("eventUnlimited").checked = !el("eventEndDate").value;
-      });
+      bindOfferEndDate(el("eventStartDate"), el("eventEndDate"), el("eventUnlimited"));
       el("eventRows").addEventListener("change", event => {
         const input = event.target.closest('[data-offer-toggle="events"]');
         if (!input || input.disabled || busy) return;
@@ -131,7 +145,7 @@ window.EventSettings = (() => {
           el("eventEndDate").value = row.endDate || "";
           if (el("eventUnlimited")) {
             el("eventUnlimited").checked = !row.endDate;
-            el("eventEndDate").disabled = !row.endDate;
+            syncOfferEndDate(el("eventStartDate"), el("eventEndDate"), el("eventUnlimited"));
           }
           el("eventSubmit").textContent = "Хадгалах";
           el("eventCancel").hidden = false;

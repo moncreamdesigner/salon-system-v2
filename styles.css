@@ -2,6 +2,7 @@
 .event-form-fields label { display: grid; gap: 6px; flex: 1 1 180px; }
 .event-form-fields label:first-child { flex: 2 1 260px; }
 .event-form-fields .event-unlimited { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; min-height: 44px; font-weight: 400; }
+.promotion-rule-period { grid-column: 1 / -1; min-width: 0; }
 .event-create-section { padding: 0; margin: 0 0 var(--form-section-gap); }
 #eventMessage:empty, #profileEventMessage:empty { display: none; }
 #eventDashboard[hidden], #dashboardContent[hidden], #dashboardExportExcel[hidden], .dashboard-filter-fields label[hidden] { display: none !important; }

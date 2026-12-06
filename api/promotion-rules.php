@@ -10,10 +10,12 @@ function promotion_rules(array $settings): array
     ];
 }
 
-function assert_promotion_settings(array $settings): void
+function assert_promotion_settings(array $settings, ?array $previous = null): void
 {
     $rows = array_key_exists('promotionRules', $settings) ? $settings['promotionRules'] : [];
     if (!is_array($rows) || !array_is_list($rows) || count($rows) > 100) throw new DomainException('Урамшууллын жагсаалт буруу байна.');
+    $legacyIds = $previous === null ? [] : array_column(array_filter(promotion_rules($previous), static fn($rule) =>
+        !array_key_exists('startDate', $rule) && !array_key_exists('endDate', $rule)), 'id');
     $ids = [];
     foreach ($rows as $row) {
         if (!is_array($row)) throw new DomainException('Урамшууллын тохиргоо буруу байна.');
@@ -28,6 +30,18 @@ function assert_promotion_settings(array $settings): void
             || !is_int($minimum) || ($type === 'group' ? ($minimum < 2 || $minimum > 20) : $minimum !== 1)) {
             throw new DomainException('Урамшууллын нэр, хувь эсвэл хүний тоо буруу байна.');
         }
+        // Older records did not have a schedule. Keep their same-day behavior
+        // until an administrator explicitly assigns a start date.
+        if (array_key_exists('startDate', $row) || array_key_exists('endDate', $row)) {
+            $start = $row['startDate'] ?? null;
+            $end = $row['endDate'] ?? null;
+            if (!promotion_calendar_date_valid($start) || !is_string($end)
+                || ($end !== '' && (!promotion_calendar_date_valid($end) || $end < $start))) {
+                throw new DomainException('Урамшууллын эхлэх, дуусах огноог зөв оруулна уу.');
+            }
+        } elseif ($previous !== null && !in_array($id, $legacyIds, true)) {
+            throw new DomainException('Урамшууллын эхлэх огноог оруулна уу.');
+        }
         $ids[$id] = true;
     }
 }
@@ -35,6 +49,29 @@ function assert_promotion_settings(array $settings): void
 function active_promotion_rules(array $settings): array
 {
     return array_values(array_filter(promotion_rules($settings), static fn($rule) => ($rule['active'] ?? true) !== false));
+}
+
+function promotion_calendar_date_valid(mixed $date): bool
+{
+    return is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts) === 1
+        && checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1]);
+}
+
+function promotion_rule_available_on(array $rule, string $date, string $today): bool
+{
+    if (($rule['active'] ?? true) === false || !promotion_calendar_date_valid($date) || $date > $today) return false;
+    $start = $rule['startDate'] ?? '';
+    $end = $rule['endDate'] ?? '';
+    if ($start === '') return $date === $today;
+    return $start <= $date && ($end === '' || $date <= $end);
+}
+
+function promotion_service_date_editable(array $settings, string $date, string $today): bool
+{
+    if (!promotion_calendar_date_valid($date) || !promotion_calendar_date_valid($today) || $date > $today) return false;
+    $days = max(1, (int)($settings['dataEditDays'] ?? $settings['serviceEditDays'] ?? $settings['kassEditDays'] ?? 3));
+    $cutoff = (new DateTimeImmutable($today, new DateTimeZone('Asia/Ulaanbaatar')))->modify('-' . $days . ' days')->format('Y-m-d');
+    return $date >= $cutoff;
 }
 
 function promotion_birthday_valid(string $value): bool
@@ -51,8 +88,12 @@ function promotion_person_eligible(array $customer, string $type, string $day, s
         if (($snapshot['type'] ?? '') === $type && ($snapshot['applied'] ?? false) === true
             && ($type === 'first' || ($type === 'birthday' && substr((string)($snapshot['date'] ?? ''), 0, 4) === substr($day, 0, 4)))) return false;
         if ($type !== 'first' || !empty($service['deleted']) || !empty($service['deletedAt'])) continue;
-        if ((($service['kind'] ?? '') === 'single' && !empty($service['date']) && empty($service['prepaidPending']))
-            || (($service['kind'] ?? '') === 'course' && !empty($service['visits']))) return false;
+        if (($service['kind'] ?? '') === 'single' && !empty($service['date']) && $service['date'] <= $day && empty($service['prepaidPending'])) return false;
+        if (($service['kind'] ?? '') === 'course') {
+            foreach ($service['visits'] ?? [] as $visit) {
+                if (is_array($visit) && !empty($visit['date']) && $visit['date'] <= $day && empty($visit['deleted']) && empty($visit['deletedAt'])) return false;
+            }
+        }
     }
     return true;
 }

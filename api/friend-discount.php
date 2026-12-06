@@ -38,7 +38,7 @@ function friend_discount_campaign_candidates(array $sections, array $service, st
         && (bool)array_filter((array)($d['services'] ?? []), static fn($key) => is_string($key) && str_starts_with($key, $service['kind'] . ':')));
 }
 
-function friend_discount_plan(array $sections, array $request, array $user, string $day): array
+function friend_discount_plan(array $sections, array $request, array $user, string $today): array
 {
     $role = (string)($user['role'] ?? '');
     $customerId = (string)($request['customerId'] ?? '');
@@ -79,10 +79,17 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
     $firstServices = array_filter($first['serviceHistory'] ?? [], static fn($s) => is_array($s) && (string)($s['id'] ?? '') === $serviceId);
     $firstService = count($firstServices) === 1 ? reset($firstServices) : [];
     $salon = (string)($firstService['salon'] ?? '');
+    $day = $groupPromotion && !$individualGroup ? $today : (string)($firstService['date'] ?? '');
     if ($salon === '' || ($role === 'salon' && $salon !== ($user['salon'] ?? ''))
         || (!empty($firstService['requestedPromotionId']) && $firstService['requestedPromotionId'] !== $ruleId)
         || !friend_discount_eligible($firstService, $day, $salon)) {
-        throw new DomainException('Өнөөдрийн өөрийн салбарын, төлбөр бүртгэгдээгүй үйлчилгээнд хэрэглэнэ.');
+        throw new DomainException('Өөрийн салбарын, төлбөр бүртгэгдээгүй үйлчилгээнд хэрэглэнэ.');
+    }
+    if (!promotion_service_date_editable($sections['generalSettings'] ?? [], $day, $today)) {
+        throw new DomainException('Үйлчилгээний огноо нөхөж бүртгэх зөвшөөрөгдсөн хугацаанаас хэтэрсэн байна.');
+    }
+    if (!promotion_rule_available_on($rule, $day, $today)) {
+        throw new DomainException('Сонгосон үйлчилгээний огноонд урамшуулал үйлчлэхгүй.');
     }
 
     $indexes = [$byId[0]];
