@@ -24,9 +24,9 @@ test("event UI escapes names, prevents duplicate submits and shows registration 
   assert.match(app, /window.EventSettings\?\.hasPending/);
 });
 
-test("event options are separate payment-menu actions", () => {
+test("event options use the dedicated registration endpoint from the service form", () => {
   assert.doesNotMatch(app, /window.EventSettings.profileCard\(customer\)/);
-  assert.match(app, /rootMenu.appendChild\(eventEntries\)/);
+  assert.match(app, /EventSettings\?\.bindServicePicker\(form, customer.id\)/);
   assert.match(ui, /event.endDate >= todayText\(\)/);
   assert.match(ui, /action: "assign", customerId: id, eventId, token: draft.token/);
 });
@@ -97,11 +97,12 @@ function fakeElements(ids) {
   return id => elements.get(id);
 }
 
-test("payment menu loads unended event names and assigns or clears only after confirmation", async () => {
+test("service form defaults to no event and only assigns or clears after confirmation", async () => {
   const posts = [], prompts = [];
   let accepted = false;
   const context = vm.createContext({
     window: { confirm: message => { prompts.push(message); return accepted; } },
+    Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
     document: { getElementById: () => null }, selectedCustomer: () => ({ id: 12 }),
     todayText: () => "2026-10-31", showToast() {},
     serverApi: async (path, options = {}) => {
@@ -116,19 +117,45 @@ test("payment menu loads unended event names and assigns or clears only after co
   });
   vm.runInContext(ui, context);
   const events = context.window.EventSettings;
-  const initial = await events.paymentEntries(12);
-  assert.equal(initial.selected, undefined);
-  assert.equal(initial.events.map(row => row.id).join(','), 'latest,other');
-  await events.selectPaymentEvent(12, "latest");
+  const status = { textContent: "" };
+  const select = { isConnected: true, disabled: true, value: "", options: [],
+    replaceChildren(option) { this.options = [option]; this.value = option.value; },
+    add(option) { this.options.push(option); },
+    addEventListener(_type, handler) { this.change = handler; } };
+  events.bindServicePicker({ querySelector: selector => selector === "#profileServiceEvent" ? select : status }, 12);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(select.value, "");
+  assert.equal(select.options.map(row => row.value).join(','), ',latest,other');
+  await select.change();
+  assert.equal(prompts.length, 0);
+  select.value = "latest";
+  await select.change();
   assert.equal(posts.length, 0);
+  assert.equal(select.value, "");
   accepted = true;
-  await events.selectPaymentEvent(12, "latest");
+  select.value = "latest";
+  await select.change();
   assert.deepEqual(posts[0], { action: "assign", customerId: "12", eventId: "latest", token: "original-token" });
-  await events.selectPaymentEvent(12, "other");
+  assert.equal(status.textContent, "Бүртгэлтэй: New event");
+  select.value = "other";
+  await select.change();
   assert.match(prompts.at(-1), /New event.*Another event/);
-  await events.selectPaymentEvent(12, "");
+  select.value = "!clear";
+  await select.change();
   assert.equal(posts[2].eventId, "");
   assert.equal(posts[2].token, "new-token");
+  assert.equal(status.textContent, "");
+});
+
+test("events, friend rewards, and automatic campaigns use distinct UI flows", () => {
+  const markup = read("index.html");
+  const tabs = [...markup.matchAll(/data-offer-view="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(tabs, ["events", "friendDiscountHistory", "settingsDiscounts"]);
+  assert.match(markup, /data-offer-view="friendDiscountHistory"[^>]+>Урамшуулал/);
+  assert.match(markup, /id="friendDiscountHistoryView"[\s\S]*?3 найз · 10%/);
+  assert.match(app, /!editingItem && \["single", "course"\]\.includes\(kind\)[\s\S]*?id="profileServiceEvent" disabled><option value="">–/);
+  assert.doesNotMatch(app, /data-event-customer|loadPaymentEvents|payment-event-entry/);
+  assert.match(app, /const campaign = activeCampaignDiscount\(kind, item \|\| \{\}, \{ salon, date:/);
 });
 
 test("payment dropdown fits the greater available space and makes excess options scroll", () => {

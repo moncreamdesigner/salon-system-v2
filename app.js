@@ -6358,7 +6358,7 @@ function infoForView(name) {
       ["Салбар", new Set(state.discounts.flatMap(item => item.salons || [])).size]
     ]],
     events: ["АРГА ХЭМЖЭЭ", [["Нийт", window.EventSettings?.count || 0]]],
-    friendDiscountHistory: ["НАЙЗЫН ХӨНГӨЛӨЛТИЙН ТҮҮХ", []],
+    friendDiscountHistory: ["УРАМШУУЛАЛ", []],
     settingsBonus: ["БОНУС ТОХИРГОО", [
       ["Хэрэглэгч", `${customerTypeRule("Хэрэглэгч").bonusPercent}%`],
       ["Дээд хувь", "10%"],
@@ -8923,8 +8923,7 @@ function renderDiscountSettings() {
   }
   const list = document.getElementById("discountList");
   if (!list) return;
-  list.innerHTML = `<tr><td><strong>Найзын хөнгөлөлт</strong></td><td>10%</td><td>Байнгын</td><td>Бүх өдөр</td><td>Бүх салбар</td><td>Нэг удаа, курс · 3+ хүн хамт</td><td>—</td></tr>`
-    + [...state.discounts].sort((a, b) => `${b.startDate}${b.id}`.localeCompare(`${a.startDate}${a.id}`)).map(discount => `
+  list.innerHTML = [...state.discounts].sort((a, b) => `${b.startDate}${b.id}`.localeCompare(`${a.startDate}${a.id}`)).map(discount => `
     <tr>
       <td><strong>${discount.name}</strong></td>
       <td>${discount.percent}%</td>
@@ -8939,7 +8938,7 @@ function renderDiscountSettings() {
         </div>
       </td>
     </tr>
-  `).join("") || `<tr><td colspan="6">Хямдрал бүртгэгдээгүй байна</td></tr>`;
+  `).join("") || `<tr><td colspan="7">Хямдрал бүртгэгдээгүй байна</td></tr>`;
 
   list.querySelectorAll(".discount-edit").forEach(button => {
     button.addEventListener("click", () => editDiscount(Number(button.dataset.id)));
@@ -11948,7 +11947,7 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
           <input class="input inline-payment-date" type="date" value="${todayText()}" required>
         </label>
         <label class="inline-payment-method-field">Төлбөрийн арга
-          <select class="input inline-payment-method" data-event-customer="${htmlSafe(customer?.id || "")}">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
+          <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
         </label>
         <button class="primary-btn inline-payment-submit" type="submit" ${!selectedMethod || (amount <= 0 && !allowCreditTransfer) ? "disabled" : ""}>Хадгалах</button>
       </div>
@@ -13083,6 +13082,12 @@ function renderProfileServiceInlineForm(customer) {
         `}
         ${kind === "single" && !editingItem ? `<label class="check profile-prepaid-toggle"><input type="checkbox" id="profileServicePrepaid"> Төлбөр урьдчилж төлсөн</label>` : ""}
       </div>
+      ${!editingItem && ["single", "course"].includes(kind) ? `<div class="profile-service-event-row">
+        <label for="profileServiceEvent">Арга хэмжээ
+          <select class="input" id="profileServiceEvent" disabled><option value="">–</option></select>
+        </label>
+        <span class="profile-service-event-status" role="status"></span>
+      </div>` : ""}
       <div class="profile-service-submit-row">
         <div id="profileServicePrice" class="profile-service-price-breakdown"></div>
         <div class="form-actions">
@@ -14439,6 +14444,7 @@ function bindProfileServiceInlineForm(customer) {
     });
   });
   enhanceNativeSelects(["profileServiceSelect", "profileServiceSalon", ...(formKind === "course" ? [] : ["profileServiceStaff", "profileServiceRoom"])]);
+  globalThis.window?.EventSettings?.bindServicePicker(form, customer.id);
   form.querySelector("#profileServicePrepaid")?.addEventListener("change", event => {
     form.querySelectorAll("[data-prepaid-hide]").forEach(field => {
       field.hidden = event.target.checked;
@@ -19532,8 +19538,6 @@ function enhanceNativeSelect(select) {
   const menu = wrapper.querySelector(".custom-select-menu");
   const trigger = wrapper.querySelector(".custom-select-trigger");
   const paymentMenu = select.classList.contains("inline-payment-method");
-  const eventCustomer = select.dataset.eventCustomer;
-  let paymentEventsSequence = 0;
   if (paymentMenu) {
     menu.classList.add("payment-dropdown-viewport");
     if (typeof menu.showPopover === "function") menu.setAttribute("popover", "manual");
@@ -19602,45 +19606,6 @@ function enhanceNativeSelect(select) {
     rootMenu.appendChild(submenuToggle);
     menu.appendChild(submenuPanel);
   });
-  if (paymentMenu) {
-    const eventEntries = document.createElement("div");
-    eventEntries.className = "payment-event-entries";
-    eventEntries.hidden = true;
-    rootMenu.appendChild(eventEntries);
-    wrapper.loadPaymentEvents = async () => {
-      if (!eventCustomer) return;
-      const sequence = ++paymentEventsSequence;
-      try {
-        const result = await window.EventSettings.paymentEntries(eventCustomer);
-        if (!wrapper.isConnected || !wrapper.classList.contains("open") || paymentEventsSequence !== sequence) return;
-        const entries = result.events.map(entry => ({ ...entry, selected: entry.id === result.selected?.id }));
-        if (result.selected) entries.push({ id: "", name: "Арга хэмжээний бүртгэл цуцлах" });
-        eventEntries.replaceChildren();
-        eventEntries.hidden = !entries.length;
-        entries.forEach(entry => {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "payment-event-entry";
-          button.textContent = entry.selected ? `✓ ${entry.name}` : entry.name;
-          button.title = entry.selected ? "Бүртгэлтэй" : entry.name;
-          button.disabled = Boolean(entry.selected);
-          button.addEventListener("click", () => {
-            closeNativeDropdown(wrapper);
-            trigger.focus();
-            void window.EventSettings.selectPaymentEvent(eventCustomer, entry.id);
-          });
-          eventEntries.appendChild(button);
-        });
-        positionPaymentDropdown(wrapper);
-      } catch (error) {
-        if (wrapper.isConnected && wrapper.classList.contains("open") && paymentEventsSequence === sequence) {
-          eventEntries.hidden = false;
-          eventEntries.textContent = "Арга хэмжээг уншиж чадсангүй.";
-          positionPaymentDropdown(wrapper);
-        }
-      }
-    };
-  }
   trigger.addEventListener("click", () => {
     if (select.disabled) return;
     document.querySelectorAll(".custom-select.open").forEach(item => {
@@ -19654,7 +19619,6 @@ function enhanceNativeSelect(select) {
       menu.showPopover?.();
       menu.scrollTop = 0;
       positionPaymentDropdown(wrapper);
-      void wrapper.loadPaymentEvents?.();
     }
   });
   select.classList.add("native-select-hidden");

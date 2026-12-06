@@ -131,7 +131,7 @@ window.EventSettings = (() => {
       void load();
     }
   }
-  async function paymentEntries(customerId) {
+  async function serviceEntries(customerId) {
     const id = String(customerId);
     let draft = profileDrafts.get(id);
     if (!draft) {
@@ -154,7 +154,7 @@ window.EventSettings = (() => {
     return { events, selected: events.find(event => event.id === draft.saved) };
   }
 
-  async function selectPaymentEvent(customerId, eventId) {
+  async function selectServiceEvent(customerId, eventId) {
     const id = String(customerId);
     const draft = profileDrafts.get(id);
     if (!draft?.token || draft.busy || String(selectedCustomer()?.id) !== id || draft.saved === eventId) return;
@@ -177,6 +177,34 @@ window.EventSettings = (() => {
       if (error.status === 409) draft.fetchedAt = 0;
       showToast(error.message, "error");
     } finally { draft.busy = false; }
+  }
+  function bindServicePicker(form, customerId) {
+    const select = form.querySelector("#profileServiceEvent");
+    if (!select) return;
+    const status = form.querySelector(".profile-service-event-status");
+    const clearValue = "!clear";
+    const refresh = async () => {
+      select.disabled = true;
+      try {
+        const { events, selected } = await serviceEntries(customerId);
+        if (!select.isConnected) return;
+        select.replaceChildren(new Option("–", ""));
+        for (const event of events) select.add(new Option(event.name, event.id));
+        if (selected) select.add(new Option("Арга хэмжээний бүртгэл цуцлах", clearValue));
+        status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
+        select.disabled = events.length === 0;
+      } catch {
+        if (select.isConnected) status.textContent = "Арга хэмжээний жагсаалтыг уншиж чадсангүй.";
+      }
+    };
+    select.addEventListener("change", async () => {
+      const value = select.value;
+      if (!value || select.disabled) return;
+      select.disabled = true;
+      await selectServiceEvent(customerId, value === clearValue ? "" : value);
+      if (select.isConnected) await refresh();
+    });
+    void refresh();
   }
   async function renderDashboard(force = false) {
     const panel = el("eventDashboard");
@@ -233,7 +261,7 @@ window.EventSettings = (() => {
     } finally { if (sequence === reportSequence) reportLoading = false; }
   }
   return {
-    render, paymentEntries, selectPaymentEvent, renderDashboard,
+    render, bindServicePicker, renderDashboard,
     enter() { entryNeedsLoad = true; },
     get count() { return rows.length; },
     get hasPending() {
