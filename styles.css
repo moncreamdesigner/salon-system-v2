@@ -8714,6 +8714,23 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   gap: 6px;
 }
 
+.inline-booking-form .custom-select-menu.booking-dropdown-viewport[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  max-width: none;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  box-shadow: 0 8px 26px rgb(0 0 0 / .12);
+}
+
+.inline-booking-form .booking-dropdown-viewport[popover]:not(:popover-open) {
+  display: none;
+}
+
 .time-option {
   height: 32px;
   border: 1px solid var(--line-strong);

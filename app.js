@@ -19706,10 +19706,12 @@ function setupInlineCustomSelects(root = document) {
 
     trigger.addEventListener("click", () => {
       root.querySelectorAll(".custom-select.open").forEach(item => {
-        if (item !== dropdown) item.classList.remove("open");
+        if (item !== dropdown) closeNativeDropdown(item);
       });
       const isOpen = dropdown.classList.toggle("open");
       trigger.setAttribute("aria-expanded", String(isOpen));
+      if (isOpen) openBookingDropdownSurface(dropdown);
+      else closeNativeDropdown(dropdown);
     });
 
     options.forEach(option => {
@@ -19717,29 +19719,31 @@ function setupInlineCustomSelects(root = document) {
         input.value = option.dataset.value;
         triggerText.textContent = option.textContent;
         options.forEach(item => item.classList.toggle("active", item === option));
-        dropdown.classList.remove("open");
-        trigger.setAttribute("aria-expanded", "false");
+        closeNativeDropdown(dropdown);
         input.dispatchEvent(new Event("change"));
       });
     });
 
     document.addEventListener("click", event => {
       if (dropdown.contains(event.target)) return;
-      dropdown.classList.remove("open");
-      trigger.setAttribute("aria-expanded", "false");
+      closeNativeDropdown(dropdown);
     });
   });
 }
 
-function paymentDropdownPlacement(rect, naturalHeight, viewport, zoom = 1) {
+function paymentDropdownPlacement(rect, naturalHeight, viewport, zoom = 1, bookingWidth = 0) {
   const gap = 6, edge = 8;
   const below = Math.max(0, viewport.height - rect.bottom - gap - edge);
   const above = Math.max(0, rect.top - gap - edge);
-  const opensUp = naturalHeight > below && above > below;
+  const opensUp = bookingWidth
+    ? above >= naturalHeight || above > below
+    : naturalHeight > below && above > below;
   const available = opensUp ? above : below;
   const height = Math.min(naturalHeight, available);
-  const width = Math.min(Math.max(rect.width, 230 * zoom), Math.min(300 * zoom, viewport.width - edge * 2));
-  return { opensUp, height, width, left: Math.max(edge, Math.min(rect.right - width, viewport.width - edge - width)),
+  const width = bookingWidth
+    ? Math.min(Math.max(rect.width, bookingWidth), viewport.width - edge * 2)
+    : Math.min(Math.max(rect.width, 230 * zoom), Math.min(300 * zoom, viewport.width - edge * 2));
+  return { opensUp, height, width, left: Math.max(edge, Math.min(bookingWidth ? rect.left : rect.right - width, viewport.width - edge - width)),
     top: opensUp ? rect.top - gap - height : rect.bottom + gap };
 }
 
@@ -19759,10 +19763,38 @@ function positionPaymentDropdown(wrapper) {
   menu.style.top = `${size.top / zoom}px`;
 }
 
+function positionBookingDropdown(wrapper) {
+  const menu = wrapper.querySelector(".booking-dropdown-viewport");
+  const trigger = wrapper.querySelector(".custom-select-trigger");
+  if (!menu || !trigger || !menu.matches(":popover-open")) return;
+  const rect = trigger.getBoundingClientRect();
+  const viewport = { height: document.documentElement.clientHeight, width: document.documentElement.clientWidth };
+  const tableRect = wrapper.closest(".table-wrap")?.getBoundingClientRect();
+  if (rect.bottom <= Math.max(0, tableRect?.top ?? 0) || rect.top >= Math.min(viewport.height, tableRect?.bottom ?? viewport.height)) {
+    return closeNativeDropdown(wrapper);
+  }
+  const zoom = rect.height / (trigger.offsetHeight || rect.height || 1) || 1;
+  const bookingWidth = menu.classList.contains("booking-time-menu") ? 350 * zoom : rect.width;
+  menu.style.width = `${paymentDropdownPlacement(rect, 0, viewport, zoom, bookingWidth).width / zoom}px`;
+  const size = paymentDropdownPlacement(rect, (menu.scrollHeight + 2) * zoom, viewport, zoom, bookingWidth);
+  menu.style.maxHeight = `${size.height / zoom}px`;
+  menu.style.left = `${size.left / zoom}px`;
+  menu.style.top = `${size.top / zoom}px`;
+}
+
+function openBookingDropdownSurface(wrapper) {
+  const menu = wrapper.querySelector(".booking-dropdown-viewport");
+  if (typeof menu?.showPopover !== "function") return;
+  menu.setAttribute("popover", "manual");
+  menu.showPopover();
+  menu.scrollTop = 0;
+  positionBookingDropdown(wrapper);
+}
+
 function closeNativeDropdown(wrapper) {
   wrapper.classList.remove("open");
   wrapper.querySelector(".custom-select-trigger")?.setAttribute("aria-expanded", "false");
-  const menu = wrapper.querySelector(".payment-dropdown-viewport");
+  const menu = wrapper.querySelector(".payment-dropdown-viewport, .booking-dropdown-viewport");
   if (typeof menu?.hidePopover === "function" && menu.matches(":popover-open")) menu.hidePopover();
 }
 
@@ -20032,7 +20064,7 @@ function bookingSlotMarkup(index, values, editing = false) {
           <button class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" ${isSalonAccount() ? "disabled" : ""}>
             <span>${selectedSalon}</span>
           </button>
-          <div class="custom-select-menu" role="listbox">
+          <div class="custom-select-menu${editing ? " booking-dropdown-viewport" : ""}" role="listbox">
             ${salons.map(s => `<button type="button" data-value="${s.name}" class="${s.name === selectedSalon ? "active" : ""}">${s.name}</button>`).join("")}
           </div>
         </div>
@@ -20046,7 +20078,7 @@ function bookingSlotMarkup(index, values, editing = false) {
           <button class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
             <span>${selectedTime}</span>
           </button>
-          <div class="custom-select-menu time-menu booking-time-menu" role="listbox"></div>
+          <div class="custom-select-menu time-menu booking-time-menu${editing ? " booking-dropdown-viewport" : ""}" role="listbox"></div>
         </div>
       </label>
     </div>
@@ -20094,17 +20126,22 @@ function renderBookingTimeOptionsForRow(editingId, slotRow, preferFirstAvailable
       input.value = button.dataset.time;
       triggerText.textContent = button.dataset.time;
       menu.querySelectorAll(".time-option").forEach(item => item.classList.toggle("selected", item === button));
-      dropdown.classList.remove("open");
-      dropdown.querySelector(".custom-select-trigger").setAttribute("aria-expanded", "false");
+      closeNativeDropdown(dropdown);
     });
   });
+  if (dropdown.classList.contains("open")) positionBookingDropdown(dropdown);
 }
 
 function bindBookingSlotRow(row, editId) {
-  row.querySelector(".booking-time-dropdown").querySelector(".custom-select-trigger").addEventListener("click", () => {
-    const dropdown = row.querySelector(".booking-time-dropdown");
+  const dropdown = row.querySelector(".booking-time-dropdown");
+  dropdown.querySelector(".custom-select-trigger").addEventListener("click", () => {
+    row.closest("form").querySelectorAll(".custom-select.open").forEach(item => {
+      if (item !== dropdown) closeNativeDropdown(item);
+    });
     const isOpen = dropdown.classList.toggle("open");
     dropdown.querySelector(".custom-select-trigger").setAttribute("aria-expanded", String(isOpen));
+    if (isOpen) openBookingDropdownSurface(dropdown);
+    else closeNativeDropdown(dropdown);
   });
   row.querySelector(".booking-salon").addEventListener("change", () => renderBookingTimeOptions(editId, row, true));
   row.querySelector(".booking-date").addEventListener("change", () => renderBookingTimeOptions(editId, row, true));
@@ -20201,10 +20238,23 @@ function openBookingModal(editId, targetSlot = null, draft = null) {
     document.addEventListener("click", event => {
       document.querySelectorAll(".booking-time-dropdown.open").forEach(dropdown => {
         if (dropdown.contains(event.target)) return;
-        dropdown.classList.remove("open");
-        dropdown.querySelector(".custom-select-trigger").setAttribute("aria-expanded", "false");
+        closeNativeDropdown(dropdown);
       });
     });
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      const dropdown = document.querySelector(".booking-row-edit-shell .custom-select.open");
+      if (!dropdown) return;
+      event.preventDefault();
+      closeNativeDropdown(dropdown);
+      dropdown.querySelector(".custom-select-trigger").focus();
+    });
+    const reposition = event => {
+      if (event.target?.closest?.(".booking-dropdown-viewport")) return;
+      document.querySelectorAll(".booking-row-edit-shell .custom-select.open").forEach(positionBookingDropdown);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, { capture: true, passive: true });
     bookingDropdownCloseBound = true;
   }
   document.getElementById("bookingSlotMinus")?.addEventListener("click", () => {
