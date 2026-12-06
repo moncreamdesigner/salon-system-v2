@@ -687,7 +687,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (($previewRequest['action'] ?? '') === 'temporaryRepairBackup') {
         try {
             $case = (string)($previewRequest['case'] ?? '');
-            $targeted = in_array($case, ['6', '7', '8'], true);
+            $targeted = in_array($case, ['6', '7', '8', '10'], true);
             $backupSections = load_all_sections($pdo, $targeted ? ['customers', 'customerGroups'] : ['customers']);
             $profiles = temporary_repair_backup($backupSections, $case);
             $backup = ['capturedAt' => gmdate(DATE_ATOM), 'customers' => $profiles];
@@ -695,7 +695,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $groupIds = [];
                 foreach ($profiles[0]['serviceHistory'] ?? [] as $history) {
                     foreach ($history['payments'] ?? [] as $payment) {
-                        if (($payment['date'] ?? '') === '2026-11-17' && !empty($payment['groupId'])) $groupIds[] = (string)$payment['groupId'];
+                        if ($case === '10' && (($payment['method'] ?? '') !== 'card'
+                            || ($payment['createdAt'] ?? '') !== '2026-11-25 19:36')) continue;
+                        if (($payment['date'] ?? '') === ($case === '10' ? '2026-11-25' : '2026-11-17')
+                            && !empty($payment['groupId'])) $groupIds[] = (string)$payment['groupId'];
                     }
                 }
                 $backup['customerGroups'] = array_values(array_filter($backupSections['customerGroups'] ?? [], static fn($g) =>
@@ -874,7 +877,7 @@ try {
         ? array_values(array_unique(array_merge(array_keys($sections), $mutationKeys, ['generalSettings', '_serviceSettings', 'discounts'])))
         : [];
     if ($repriceRequest !== null || $friendRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
-    if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8'], true)) $loadKeys[] = 'customerGroups';
+    if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8', '10'], true)) $loadKeys[] = 'customerGroups';
     $currentSections = load_all_sections($pdo, $loadKeys);
     $verifiedCampaignTargets = [];
     $verifiedHistoricalCorrection = null;

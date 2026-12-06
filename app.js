@@ -7649,7 +7649,7 @@ function renderTemporaryRepair() {
     "7. 99040277 · Зээлийн апп · 10:56",
     "8. 99040277 · Зээлийн апп · 14:44 · Black Friday",
     "9. 94001169 · Курс хаалт, 8 бараа, ажилтны урамшуулал",
-    "10. 80089583 · Зөвхөн үйлчилгээний үнэ · Black Friday 30%"
+    "10. 80089583 · Үйлчилгээний үнэ ба картын дүн · Black Friday 30%"
   ];
   view.innerHTML = `<section class="panel">
     <h3>Түр засвар</h3>
@@ -7658,7 +7658,7 @@ function renderTemporaryRepair() {
     <p class="repair-backup-status" role="status"></p>
     ${labels.map((label, index) => `<form class="panel" data-repair-case="${index + 1}">
       <strong>${label}</strong>
-      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 9 ? "139,900₮ картын төлбөр хэвээр · үнэ 97,930₮ · илүү төлөлт 41,970₮" : index === 8 ? "Курс 449,900₮ төлсөн · оролт 139,900₮ + 119,900₮ · 190,100₮-ийн бараа авсан" : index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
+      ${index >= 5 ? `<p><button type="button" class="secondary-btn repair-backup" data-backup-case="${index + 1}">Энэ бүртгэлийн хуулбарыг татах</button></p><p class="repair-customer-backup-status" role="status"></p><p><label><input type="checkbox" class="repair-date"> ${index === 9 ? "Үнэ ба картын дүн 97,930₮ · огноо хэвээр · үлдэгдэл, илүү төлөлт 0₮" : index === 8 ? "Курс 449,900₮ төлсөн · оролт 139,900₮ + 119,900₮ · 190,100₮-ийн бараа авсан" : index === 5 ? "2026-11-17-нд дансаар нийт 293,790₮ төлсөн" : `2026-11-17-ны ${index === 6 ? "10:56" : "14:44"}-ийн зээлийн аппын бодит төлбөр 41,930₮`}</label></p>`
         : index === 4 ? '<p><label><input type="checkbox" class="repair-date"> Төлбөр шилжүүлсэн өдөр 2026-11-17 мөн</label></p>' : index < 3 ? '<p><label><input type="checkbox" class="repair-date"> Үйлчилгээ авсан өдөр 2026-11-17 мөн</label></p>' : ''}
       <p class="repair-result" role="status"></p>
       <button type="button" class="secondary-btn repair-preview">Тооцоог харах</button>

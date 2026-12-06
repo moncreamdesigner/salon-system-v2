@@ -145,16 +145,33 @@ $wrongRepair = $repair;
 $wrongRepair['customers'][0]['serviceHistory'][1]['payments'] = [['amount'=>1]];
 rejects(fn()=>temporary_repair_plan($wrongRepair, $closeReq, '2026-11-30'));
 $unpaid = $splitSections;
-$cardPayment = ['id'=>'card1','date'=>'2026-11-25','createdAt'=>'2026-11-25 19:36','method'=>'card','amount'=>139900,'paidAmount'=>139900,'bonusAmount'=>0];
+$cardPayment = ['id'=>'card1','date'=>'2026-11-25','createdAt'=>'2026-11-25 19:36','method'=>'card','amount'=>139900,'paidAmount'=>139900,'bonusAmount'=>0,
+    'groupId'=>'card-group','groupPaymentDate'=>'2026-11-25','groupSpentAmount'=>139900,'groupBonusEligibleAmount'=>139900,
+    'groupBonusPercent'=>2,'groupBonusEarned'=>2798,'groupBonusUsed'=>0];
 $unpaidService = array_replace($splitService, ['date'=>'2026-11-25', 'staff'=>'Номинзул', 'balance'=>0, 'payments'=>[$cardPayment]]);
 $unpaid['customers'] = [['id'=>800,'phone'=>'80089583','serviceHistory'=>[$unpaidService]]];
+$unpaid['customerGroups'] = [['id'=>'card-group','spent2y'=>140000,'bonusPool'=>2800,'usedBonus'=>1]];
 $unpaidRequest = ['case'=>'10','date'=>$date];
 [, , $unpaidChanges, $unpaidPreview, $unpaidMeta] = temporary_repair_plan($unpaid, $unpaidRequest, '2026-12-03');
 check($unpaidMeta['historicCorrection'] && $unpaidChanges['price'] === 97930.0 && (float)$unpaidChanges['balance'] === 0.0
-    && (float)$unpaidPreview['paid'] === 139900.0 && (float)$unpaidPreview['overpaid'] === 41970.0 && !isset($unpaidChanges['payments']));
+    && $unpaidPreview['paid'] === 97930.0 && $unpaidPreview['overpaid'] === 0.0 && $unpaidPreview['basisDelta'] === 0.0);
+check($unpaidMeta['groupIndex'] === 0 && $unpaidMeta['groupChanges'] === ['spent2y'=>98030.0,'bonusPool'=>1961.0]);
 $fixed = array_replace($unpaidService, $unpaidChanges);
-check($fixed['date'] === $unpaidService['date'] && $fixed['staff'] === $unpaidService['staff'] && $fixed['payments'] === [$cardPayment]);
+check($fixed['date'] === $unpaidService['date'] && $fixed['staff'] === $unpaidService['staff'] && $fixed['payments'] === [
+    array_replace($cardPayment, ['amount'=>97930,'paidAmount'=>97930,'groupSpentAmount'=>97930,'groupBonusEligibleAmount'=>97930,'groupBonusEarned'=>1959])]);
 check($fixed['basePrice'] === 139900 && $fixed['serviceCommissionBasisVersion'] === 1);
+$previousPriceFix = $unpaid;
+$previousPriceFix['customers'][0]['serviceHistory'][0] = array_replace($fixed, ['payments'=>[$cardPayment]]);
+[, , $reapplied, $retryPreview] = temporary_repair_plan($previousPriceFix, $unpaidRequest, '2026-12-03');
+check($reapplied === $unpaidChanges && $retryPreview['oldTotal'] === 97930.0);
+$previousPriceFix['customers'][0]['serviceHistory'][0]['campaignDiscount']['id'] = 'wrong-campaign';
+rejects(fn()=>temporary_repair_plan($previousPriceFix, $unpaidRequest, '2026-12-03'));
+$corrected = $unpaid;
+$corrected['customers'][0]['serviceHistory'][0] = $fixed;
+rejects(fn()=>temporary_repair_plan($corrected, $unpaidRequest, '2026-12-03'));
+$missingGroup = $unpaid;
+$missingGroup['customerGroups'] = [];
+rejects(fn()=>temporary_repair_plan($missingGroup, $unpaidRequest, '2026-12-03'));
 $unpaid['customers'][0]['serviceHistory'][0]['payments'] = [['amount'=>1000]];
 rejects(fn()=>temporary_repair_plan($unpaid, $unpaidRequest, '2026-12-03'));
 echo "temporary-repair-test: OK\n";
