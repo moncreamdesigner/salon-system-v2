@@ -6,6 +6,7 @@ const SMS_FIRST_CHECK_HOUR = 6;
 const SMS_UNICODE_LIMIT = 70;
 const SMS_LATIN_LIMIT = 160;
 const SMS_ADMIN_LIMIT_MAX = 1000;
+const SMS_SKYTEL_SEND_URL = 'https://websms.skytel.mn/api/v1/sms/send';
 
 function sms_legacy_templates(): array
 {
@@ -355,10 +356,108 @@ function sms_provider_url(array $settings, string $phone, string $message): stri
     return $url;
 }
 
+function sms_is_skytel_websms(string $url): bool
+{
+    $parts = parse_url(trim($url));
+    return is_array($parts) && strtolower($parts['scheme'] ?? '') === 'https'
+        && strtolower($parts['host'] ?? '') === 'websms.skytel.mn'
+        && !isset($parts['user']) && !isset($parts['pass'])
+        && ($parts['port'] ?? 443) === 443 && rtrim($parts['path'] ?? '', '/') === '/api/v1/sms/send';
+}
+
+function sms_skytel_request(string $token, string $phone, string $message): array
+{
+    if ($token === '' || preg_match('/[\x00-\x20\x7F]/', $token)) throw new InvalidArgumentException('Skytel-ийн token буруу эсвэл дутуу байна.');
+    if (preg_match('/^[0-9]{8}$/D', $phone) !== 1) throw new InvalidArgumentException('Skytel SMS хүлээн авагчийн дугаар 8 оронтой байна.');
+    if (trim($message) === '' || preg_match('/[^\x20-\x7E\r\n]/', $message) === 1 || strlen($message) > SMS_LATIN_LIMIT) {
+        throw new InvalidArgumentException('Skytel SMS нь латин тексттэй, 160 тэмдэгтээс хэтрэхгүй байна.');
+    }
+    return [
+        'url' => SMS_SKYTEL_SEND_URL,
+        'method' => 'POST',
+        'headers' => ['Authorization: Bearer ' . $token, 'Content-Type: application/json', 'Accept: application/json'],
+        'body' => json_encode(['phone' => $phone, 'text' => $message], JSON_THROW_ON_ERROR),
+    ];
+}
+
+function sms_skytel_response(int $http, string $body, string $token): array
+{
+    $decoded = json_decode($body, true);
+    $result = is_array($decoded['result'] ?? null) ? $decoded['result'] : [];
+    $status = is_string($result['status'] ?? null) ? strtolower($result['status']) : '';
+    $id = $result['message_id'] ?? '';
+    $id = is_scalar($id) && preg_match('/^[1-9][0-9]{0,24}$/D', (string)$id) ? (string)$id : '';
+    $known = in_array($status, ['pending', 'sending', 'sent', 'failed', 'cancelled'], true);
+    $response = json_encode(['provider' => 'skytel-websms', 'message_id' => $id, 'status' => $known ? $status : 'unknown'], JSON_THROW_ON_ERROR);
+    if ($http >= 200 && $http < 300 && ($decoded['success'] ?? null) === true && $id !== ''
+        && in_array($status, ['pending', 'sending', 'sent'], true)) {
+        return ['ok' => true, 'retryable' => false, 'error' => '', 'response' => $response, 'providerStatus' => $status];
+    }
+    $providerMessage = $result['error'] ?? (($decoded['success'] ?? null) === false ? ($decoded['message'] ?? '') : '');
+    $providerMessage = is_string($providerMessage) ? trim($providerMessage) : '';
+    if ($token !== '') $providerMessage = str_replace($token, '[нууц]', $providerMessage);
+    if ($providerMessage !== '') {
+        $providerMessage = function_exists('mb_substr') ? mb_substr($providerMessage, 0, 200) : substr($providerMessage, 0, 200);
+    }
+    if (($decoded['error_code'] ?? '') === 'insufficient_balance') {
+        $error = 'Skytel-ийн SMS үлдэгдэл хүрэлцэхгүй байна.';
+    } elseif ($http === 401 || $http === 403) {
+        $error = 'Skytel-ийн token буруу эсвэл идэвхгүй байна.';
+    } elseif ($http === 404) {
+        $error = 'Skytel дээр идэвхтэй илгээгч дугаар байгаа эсэхийг шалгана уу.';
+    } elseif ($providerMessage !== '' && (($decoded['success'] ?? null) === false || in_array($status, ['failed', 'cancelled'], true))) {
+        $error = $providerMessage;
+    } elseif (in_array($status, ['failed', 'cancelled'], true)) {
+        $error = 'Skytel SMS илгээгээгүй. Дэлгэрэнгүйг Skytel-ийн түүхээс шалгана уу.';
+    } elseif ($http >= 400) {
+        $error = "Skytel HTTP {$http} буцаалаа.";
+    } else {
+        $error = 'Skytel илгээлтийг хүлээн авсан эсэх тодорхойгүй. Дахин илгээхээс өмнө Skytel-ийн түүхийг шалгана уу.';
+    }
+    // A timeout or unrecognized response can follow an accepted POST. Never
+    // automatically repeat it without a definite unqueued response.
+    return ['ok' => false, 'retryable' => $http === 429 && $id === '', 'error' => $error, 'response' => $response];
+}
+
+function sms_http_skytel_send(array $settings, string $phone, string $message): array
+{
+    $token = (string)($settings['token'] ?? '');
+    try {
+        $request = sms_skytel_request($token, $phone, $message);
+    } catch (InvalidArgumentException $error) {
+        return ['ok' => false, 'retryable' => false, 'error' => $error->getMessage(), 'response' => ''];
+    }
+    $status = 0;
+    if (function_exists('curl_init')) {
+        $handle = curl_init($request['url']);
+        curl_setopt_array($handle, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => $request['body'], CURLOPT_HTTPHEADER => $request['headers'],
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 8,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_USERAGENT => 'KhalgaiSalonSMS/1.0',
+        ]);
+        $body = curl_exec($handle);
+        $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        curl_close($handle);
+    } else {
+        $context = stream_context_create(['http' => [
+            'method' => $request['method'], 'header' => implode("\r\n", $request['headers']), 'content' => $request['body'],
+            'timeout' => 8, 'ignore_errors' => true, 'follow_location' => 0, 'user_agent' => 'KhalgaiSalonSMS/1.0',
+        ]]);
+        $body = @file_get_contents($request['url'], false, $context);
+        if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $match)) $status = (int)$match[1];
+    }
+    if ($body === false) return ['ok' => false, 'retryable' => false,
+        'error' => 'Skytel-ээс хариу ирсэнгүй. Дахин илгээхээс өмнө Skytel-ийн түүхийг шалгана уу.', 'response' => ''];
+    return sms_skytel_response($status, (string)$body, $token);
+}
+
 function sms_http_send(array $settings, string $phone, string $message): array
 {
+    $isSkytel = sms_is_skytel_websms((string)($settings['apiUrl'] ?? ''));
+    if ($isSkytel) $message = sms_latinize($message);
     $lengthError = sms_message_length_error($message, (int)($settings['characterLimit'] ?? SMS_UNICODE_LIMIT));
     if ($lengthError !== '') return ['ok' => false, 'retryable' => false, 'error' => $lengthError, 'response' => ''];
+    if ($isSkytel) return sms_http_skytel_send($settings, $phone, $message);
     $url = sms_provider_url($settings, $phone, $message);
     $scheme = strtolower((string)parse_url($url, PHP_URL_SCHEME));
     if (!in_array($scheme, ['http', 'https'], true)) return ['ok' => false, 'error' => 'API URL буруу байна.', 'response' => ''];

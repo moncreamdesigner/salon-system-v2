@@ -103,6 +103,7 @@ if ($method === 'PUT') {
     $current = sms_load_settings($pdo, true);
     $enabled = ($incoming['enabled'] ?? false) === true;
     $apiUrl = trim((string)($incoming['apiUrl'] ?? ''));
+    if (sms_is_skytel_websms($apiUrl)) $apiUrl = SMS_SKYTEL_SEND_URL;
     if ($apiUrl !== '') {
         $urlForValidation = strtr($apiUrl, ['{recipient}' => '99112233', '{message}' => 'test', '{token}' => 'token']);
         $scheme = strtolower((string)parse_url($urlForValidation, PHP_URL_SCHEME));
@@ -165,7 +166,10 @@ if ($action === 'test') {
     $id = sms_enqueue_row($pdo, 'test:' . bin2hex(random_bytes(16)), 'test', $booking, 'Халгай SMS холболтын туршилт амжилттай.', $now);
     $result = $id ? sms_dispatch_message($pdo, $id) : ['ok' => false, 'error' => 'Туршилтын SMS үүссэнгүй.'];
     if (($result['ok'] ?? false) !== true) json_response(['ok' => false, 'message' => (string)($result['error'] ?? $result['message'] ?? 'SMS илгээгдсэнгүй.')], 502);
-    json_response(['ok' => true, 'message' => 'Туршилтын SMS амжилттай илгээгдлээ.']);
+    $queuedAtProvider = in_array($result['providerStatus'] ?? '', ['pending', 'sending'], true);
+    json_response(['ok' => true, 'message' => $queuedAtProvider
+        ? 'Skytel туршилтын SMS-ийг хүлээн авлаа. Утсанд ирснийг шалгана уу.'
+        : 'Туршилтын SMS амжилттай илгээгдлээ.']);
 }
 
 if ($action === 'retry') {
