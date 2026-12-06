@@ -155,9 +155,10 @@ test("events, friend rewards, and automatic campaigns use distinct UI flows", ()
   assert.match(markup, /id="friendDiscountHistoryView"[\s\S]*?data-participation-history="promotions"/);
   assert.match(app, /!editingItem && \["single", "course"\]\.includes\(kind\)[\s\S]*?id="profileServiceEvent" disabled><option value="">–/);
   assert.doesNotMatch(app, /data-event-customer|loadPaymentEvents|payment-event-entry/);
-  assert.match(app, /const campaign = activeCampaignDiscount\(kind, item \|\| \{\}, \{ salon, date:/);
+  assert.match(app, /const campaign = activeCampaignDiscount\(kind, item \|\| \{\}, \{ salon, date \}/);
   assert.match(app, /id="profileServicePromotion"><option value="">–/);
   assert.doesNotMatch(app, /<option value="friend_discount"/);
+  assert.doesNotMatch(app, /profile-service-promotion-phones|friend-discount-phone/);
   assert.match(app, /source\.cloneNode\(true\)/);
   assert.match(ui, /enhanceNativeSelects\(\[select.id\]\)/);
 });

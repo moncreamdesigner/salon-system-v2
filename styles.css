@@ -7886,7 +7886,6 @@ td.empty-state {
 .profile-service-event-row label { width: min(100%, 280px); }
 .profile-service-event-row select { width: 100%; }
 .profile-service-event-status:not(:empty) { color: var(--muted); padding-bottom: 10px; }
-.friend-discount-phones[hidden],
 .voucher-role-form label[hidden] { display: none; }
 .offer-tabs { margin-bottom: 16px; }
 .offer-tabs[hidden] { display: none; }
@@ -7957,18 +7956,13 @@ td.empty-state {
   margin-top: 10px;
 }
 
-.friend-discount-phones,
-.friend-discount-actions,
-.friend-discount-choices {
+.friend-discount-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.friend-discount-phones .input { width: min(152px, 100%); }
-.friend-discount-add { flex: 0 0 auto; }
-.friend-discount-choices[hidden],
 .friend-discount-quote[hidden] { display: none; }
 .friend-discount-quote { max-width: 600px; }
 .friend-discount-quote > div {

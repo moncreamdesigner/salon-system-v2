@@ -29,6 +29,15 @@ function friend_discount_eligible(array $service, string $day, string $salon): b
         && abs((float)$service['balance'] - friend_discount_service_total($service)) < 0.01;
 }
 
+function friend_discount_campaign_candidates(array $sections, array $service, string $day): array
+{
+    return array_filter($sections['discounts'] ?? [], static fn($d) => is_array($d)
+        && empty($d['deleted']) && ($d['active'] ?? true) !== false && (float)($d['percent'] ?? 0) > 0
+        && !empty($d['startDate']) && $d['startDate'] <= $day && (empty($d['endDate']) || $d['endDate'] >= $day)
+        && in_array($service['salon'] ?? '', (array)($d['salons'] ?? []), true)
+        && (bool)array_filter((array)($d['services'] ?? []), static fn($key) => is_string($key) && str_starts_with($key, $service['kind'] . ':')));
+}
+
 function friend_discount_plan(array $sections, array $request, array $user, string $day): array
 {
     $role = (string)($user['role'] ?? '');
@@ -43,9 +52,11 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
     }
     if (!$rule) throw new DomainException('Урамшуулал идэвхгүй эсвэл устсан байна.');
     $groupPromotion = $rule['type'] === 'group';
-    $minimum = (int)$rule['minimumPeople'] - 1;
+    $individualGroup = $groupPromotion && ($request['individualGroup'] ?? false) === true;
+    $minimum = $individualGroup ? 0 : (int)$rule['minimumPeople'] - 1;
     if (!in_array($role, ['admin', 'salon'], true) || !preg_match('/^[1-9]\d*$/D', $customerId) || $serviceId === ''
-        || !is_array($phones) || !array_is_list($phones) || count($phones) < $minimum || count($phones) >= 500 || (!$groupPromotion && $phones) || !is_array($choices)) {
+        || !is_array($phones) || !array_is_list($phones) || count($phones) < $minimum || count($phones) >= 500
+        || ((!$groupPromotion || $individualGroup) && $phones) || !is_array($choices)) {
         throw new DomainException('Урамшууллын нөхцөлд таарах хамт ирсэн хүний дугаарыг оруулна уу.');
     }
     foreach ($phones as $phone) {
@@ -121,11 +132,7 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
             // Preserve the price already agreed when this service was registered.
             $label = (string)($service['campaignDiscount']['name'] ?? 'Зарласан хямдрал') . ' ' . (float)($service['campaignDiscount']['percent'] ?? 0) . '%';
         } else {
-            $activeCampaigns = array_filter($sections['discounts'] ?? [], static fn($d) => is_array($d)
-                && empty($d['deleted']) && ($d['active'] ?? true) !== false && (float)($d['percent'] ?? 0) > 0
-                && !empty($d['startDate']) && $d['startDate'] <= $day && (empty($d['endDate']) || $d['endDate'] >= $day)
-                && in_array($salon, (array)($d['salons'] ?? []), true)
-                && (bool)array_filter((array)($d['services'] ?? []), static fn($key) => is_string($key) && str_starts_with($key, $service['kind'] . ':')));
+            $activeCampaigns = friend_discount_campaign_candidates($sections, $service, $day);
             if ($activeCampaigns) {
                 [, , $changes, $campaign] = service_campaign_reprice_plan($sections, [
                     'customerId' => $id, 'serviceId' => $service['id'], 'date' => $day,
@@ -136,7 +143,7 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
                 $percent = (int)$rule['percent'];
                 $discount = round((float)$service['basePrice'] * $percent / 100);
                 $changes = [
-                    'campaignDiscount' => ['id' => $groupPromotion ? 'friend-visit' : 'promotion:' . $rule['id'], 'name' => $rule['name'], 'percent' => $percent],
+                    'campaignDiscount' => ['id' => $groupPromotion && !$individualGroup ? 'friend-visit' : 'promotion:' . $rule['id'], 'name' => $rule['name'], 'percent' => $percent],
                     'campaignDiscountAmount' => $discount, 'serviceCommissionBasisVersion' => 1,
                     'balance' => max(0, $oldTotal - $discount),
                 ];
@@ -145,12 +152,13 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
                 $applied = true;
             }
         }
-        if ($groupPromotion) $changes['friendVisitId'] = $visitId;
+        if ($groupPromotion && !$individualGroup) $changes['friendVisitId'] = $visitId;
         $changes['requestedPromotionId'] = null;
         $changes['promotionSnapshot'] = [
             'id' => $rule['id'], 'type' => $rule['type'], 'name' => $rule['name'], 'percent' => $rule['percent'],
             'date' => $day, 'applied' => $applied, 'amount' => $discount,
         ];
+        if ($individualGroup) $changes['promotionSnapshot']['source'] = 'individual';
         $plans[] = [$ci, $si, $changes];
         $proof[] = [$id, $service, $changes];
         $rows[] = ['name' => $name, 'title' => (string)($service['title'] ?? $service['service'] ?? ''), 'discount' => $label,

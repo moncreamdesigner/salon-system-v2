@@ -2,7 +2,36 @@
 declare(strict_types=1);
 require_once __DIR__ . '/friend-discount.php';
 
-function assert_service_campaign_contracts(array $current, array $incoming, array $verifiedTargets = []): void
+function assert_individual_group_promotion(array $current, array $customer, array $item, array $user, string $day): void
+{
+    if (!empty($item['payments']) || !empty($item['visits']) || !empty($item['requestedPromotionId'])
+        || !empty($item['friendVisitId']) || ($item['promotionSnapshot']['type'] ?? '') !== 'group') {
+        throw new DomainException('Хамтын ирэлтийн урамшууллыг шинэ төлбөргүй үйлчилгээнд сонгоно уу.');
+    }
+    $draft = $item;
+    unset($draft['promotionSnapshot'], $draft['campaignDiscount'], $draft['campaignDiscountAmount'], $draft['serviceCommissionBasisVersion']);
+    $base = (float)($draft['basePrice'] ?? 0);
+    $extras = ($draft['kind'] ?? '') === 'single' ? (float)($draft['vipRoomFee'] ?? 0) + (float)($draft['masterStaffFee'] ?? 0) : 0;
+    $draft['balance'] = max(0, $base + $extras - (float)($draft['employeeDiscountAmount'] ?? 0));
+    $draft['price'] = ($draft['kind'] ?? '') === 'course' ? $base : $draft['balance'];
+    $customer['serviceHistory'] = [$draft];
+    $current['customers'] = [$customer];
+    $plan = friend_discount_plan($current, [
+        'customerId' => $customer['id'] ?? '', 'serviceId' => $draft['id'] ?? '',
+        'promotionId' => $item['promotionSnapshot']['id'] ?? '', 'individualGroup' => true, 'phones' => [],
+    ], $user, $day);
+    $expected = $plan['updates'][0][2];
+    $expectedPrice = ($draft['kind'] ?? '') === 'course' ? $base : (float)($expected['price'] ?? $draft['price']);
+    if (($item['promotionSnapshot'] ?? null) != $expected['promotionSnapshot']
+        || ($item['campaignDiscount'] ?? null) != ($expected['campaignDiscount'] ?? null)
+        || (float)($item['campaignDiscountAmount'] ?? 0) !== (float)($expected['campaignDiscountAmount'] ?? 0)
+        || (int)($item['serviceCommissionBasisVersion'] ?? 0) !== (int)($expected['serviceCommissionBasisVersion'] ?? 0)
+        || (float)($item['price'] ?? -1) !== $expectedPrice || (float)($item['balance'] ?? -1) !== (float)($expected['balance'] ?? $draft['balance'])) {
+        throw new DomainException('Урамшууллын нөхцөл эсвэл үнэ өөрчлөгдсөн байна. Хуудсаа шинэчлээд дахин сонгоно уу.');
+    }
+}
+
+function assert_service_campaign_contracts(array $current, array $incoming, array $verifiedTargets = [], array $user = [], ?string $day = null): void
 {
     $old = [];
     foreach ((array)($current['customers'] ?? []) as $customer) {
@@ -43,6 +72,10 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
                 continue;
             }
             $snapshot = $item['campaignDiscount'] ?? null;
+            if (($item['promotionSnapshot']['source'] ?? '') === 'individual') {
+                assert_individual_group_promotion($current, $customer, $item, $user, $day ?? friend_discount_day());
+                continue;
+            }
             if (!empty($item['requestedPromotionId'])) {
                 $ruleIds = array_column(active_promotion_rules($current['generalSettings'] ?? []), 'id');
                 if (!in_array($item['requestedPromotionId'], $ruleIds, true) || !empty($item['payments'])

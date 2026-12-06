@@ -1007,7 +1007,7 @@ try {
     assert_course_prices_preserved($currentSections, $sections);
     assert_prepaid_services_preserved($currentSections, $sections, $user, $verifiedCampaignTargets);
     assert_product_commission_contracts($currentSections, $sections);
-    assert_service_campaign_contracts($currentSections, $sections, $verifiedCampaignTargets);
+    assert_service_campaign_contracts($currentSections, $sections, $verifiedCampaignTargets, $user);
     if (!$bulkCustomerImport) assert_new_course_price_current($currentSections, $sections);
     if (is_array($sections['performanceStatements'] ?? null)) {
         $sections['performanceStatements'] = performance_normalize_statements($sections['performanceStatements']);

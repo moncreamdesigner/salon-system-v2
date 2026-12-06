@@ -18,7 +18,7 @@ function setup() {
     performancePolicyForDate: () => policy, performanceAssignment: () => false, performancePaymentEligible: () => true, performanceVoucherRoleIdForPayment: () => "",
     kassRevenueServiceName: () => "Курс"
   });
-  for (const name of ["serviceDiscountKey", "activeCampaignDiscount", "employeeDiscountPriceParts", "profileServicePriceParts", "courseVisitExtras", "serviceTotalAmount", "servicePaidAmount", "servicePerformancePaidBase", "cashierCommissionRevenue", "isPrepaidServicePending", "performanceTransactionIdentity", "dedupePerformanceTransactions", "calculatePerformanceTransactions", "kassRevenueSourceRows", "configuredCourseSingleVisitPrice", "coursePriceSnapshot", "parseVisitCount", "courseEligiblePaidAmount", "courseTransferInfo"]) vm.runInContext(helper(name), c);
+  for (const name of ["serviceDiscountKey", "activeCampaignDiscount", "employeeDiscountPriceParts", "profileServicePriceParts", "servicePromotionRules", "courseVisitExtras", "serviceTotalAmount", "servicePaidAmount", "servicePerformancePaidBase", "cashierCommissionRevenue", "isPrepaidServicePending", "performanceTransactionIdentity", "dedupePerformanceTransactions", "calculatePerformanceTransactions", "kassRevenueSourceRows", "configuredCourseSingleVisitPrice", "coursePriceSnapshot", "parseVisitCount", "courseEligiblePaidAmount", "courseTransferInfo"]) vm.runInContext(helper(name), c);
   return { c, fields };
 }
 function storedCourse() { return { id: "course", kind: "course", service: "Курс", salon: "Хан-Уул", date: "2026-11-11", basePrice: 949900, price: 949900, visitsTotal: 8, singleVisitPrice: 175000, campaignDiscountAmount: 284970, campaignDiscount: { id: 8, percent: 30, serviceKey: "course:C1:Курс" }, serviceCommissionBasisVersion: 1, employeeDiscountAmount: 0, visits: [], balance: 664930, payments: [] }; }
@@ -31,6 +31,23 @@ test("the selected 949,900 course becomes 664,930 with a generic 30% rule", () =
   assert.equal(quote.campaignDiscount.serviceKey, "course:C1:Курс");
   c.state.discounts[0].percent = 15;
   assert.equal(c.profileServicePriceParts({ profileServiceKind: "course" }).total, 807415, "Use configured percent, never a hardcoded event price");
+});
+test("selecting a group reward immediately quotes the individual price without stacking announced discounts", () => {
+  const { c, fields } = setup();
+  fields.profileServicePromotion = "three-friends";
+  const customer = { profileServiceKind: "single" };
+  const campaignQuote = c.profileServicePriceParts(customer);
+  assert.equal(campaignQuote.total, 70000);
+  assert.equal(campaignQuote.promotionSnapshot.applied, false);
+  c.state.discounts = [];
+  const groupQuote = c.profileServicePriceParts(customer);
+  assert.equal(groupQuote.total, 90000);
+  assert.equal(groupQuote.promotionSnapshot.applied, true);
+  assert.equal(groupQuote.promotionSnapshot.source, "individual");
+  assert.equal(groupQuote.campaignDiscountAmount, 10000);
+  assert.equal(c.profileServicePriceParts({ profileServiceKind: "course" }).total, 854910);
+  fields.profileServicePromotion = "";
+  assert.equal(c.profileServicePriceParts(customer).total, 100000);
 });
 test("only checked items in the matching kind, salon and date are discounted", () => {
   const { c, fields } = setup();
