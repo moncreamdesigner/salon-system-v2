@@ -94,7 +94,8 @@ test("course registration persists the discounted debt and unchanged original pr
   let refreshes = 0;
   Object.assign(c, { enhanceNativeSelects: () => {}, updateProfileServicePrice: () => { refreshes++; }, requireOperationalDateEditable: () => true,
     entityId: () => "course-new", assignDailyQueue: () => {}, currentTreatmentFromHistory: () => ({}), customerCourseEntryStatus: () => ({ kind: "course", done: 0, total: 8 }),
-    customerBalance: () => 664930, auditNowText: () => fields.profileServiceDate, auditActorUsername: () => "test", saveAndRefreshCustomerProfile: () => {} });
+    customerBalance: () => 664930, auditNowText: () => fields.profileServiceDate, auditActorUsername: () => "test", saveAndRefreshCustomerProfile: () => {},
+    window: { EventSettings: { bindServicePicker() {}, serviceSelection: () => "selected-event" } } });
   vm.runInContext(helper("bindProfileServiceInlineForm"), c);
   const customer = { id: 1, name: "Test", groupId: 1, profileServiceKind: "course", serviceHistory: [] };
   c.bindProfileServiceInlineForm(customer);
@@ -108,6 +109,7 @@ test("course registration persists the discounted debt and unchanged original pr
   assert.equal(item.balance, 664930);
   assert.equal(c.serviceTotalAmount(item), 664930);
   assert.equal(item.campaignDiscountAmount, 284970);
+  assert.equal(item.eventParticipationId, "selected-event", "The service save carries the event selection");
 });
 test("stored course keeps its enrollment discount after the event ends or is edited", () => {
   const { c, fields } = setup();

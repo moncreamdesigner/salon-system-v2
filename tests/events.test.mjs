@@ -24,11 +24,13 @@ test("event UI escapes names, prevents duplicate submits and shows registration 
   assert.match(app, /window.EventSettings\?\.hasPending/);
 });
 
-test("event options use the dedicated registration endpoint from the service form", () => {
+test("event options are read separately but saved with service registration", () => {
   assert.doesNotMatch(app, /window.EventSettings.profileCard\(customer\)/);
   assert.match(app, /EventSettings\?\.bindServicePicker\(form, customer.id\)/);
   assert.match(ui, /event.endDate >= todayText\(\)/);
-  assert.match(ui, /action: "assign", customerId: id, eventId, token: draft.token/);
+  assert.doesNotMatch(ui, /window\.confirm\(|action: "assign"/);
+  assert.match(app, /if \(serviceEvent !== undefined\) historyItem.eventParticipationId = serviceEvent/);
+  assert.match(read("api/state.php"), /\$events = event_register_service\(\$events, \$profile, \$eventId, \$id/);
 });
 
 test("dashboard event filters are separate from income reports and server-scoped", () => {
@@ -97,54 +99,41 @@ function fakeElements(ids) {
   return id => elements.get(id);
 }
 
-test("service form defaults to no event and only assigns or clears after confirmation", async () => {
-  const posts = [], prompts = [];
-  let accepted = false;
+test("event choice is only read by service submission and never prompts or writes on selection", async () => {
+  const requests = [];
   const context = vm.createContext({
-    window: { confirm: message => { prompts.push(message); return accepted; } },
+    window: { confirm: () => { throw new Error("Unexpected confirmation"); } },
     Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
-    document: { getElementById: () => null }, selectedCustomer: () => ({ id: 12 }),
-    todayText: () => "2026-10-31", showToast() {},
+    document: { getElementById: () => null }, todayText: () => "2026-10-31",
     serverApi: async (path, options = {}) => {
-      if (!options.method) return { membership: { eventId: "", token: "original-token" }, events: [
+      requests.push([path, options.method || "GET"]);
+      return { membership: { eventId: "latest" }, events: [
         { id: "latest", name: "New event", endDate: "" }, { id: "other", name: "Another event", endDate: "" },
-        { id: "ended", name: "Expired event", endDate: "2026-10-30" }, { id: "paused", name: "Paused", active: false }
+        { id: "ended", name: "Expired", endDate: "2026-10-30" }, { id: "paused", name: "Paused", active: false }
       ] };
-      const payload = JSON.parse(options.body);
-      posts.push(payload);
-      return { membership: { eventId: payload.eventId, token: "new-token" } };
-    },
+    }
   });
   vm.runInContext(ui, context);
   const events = context.window.EventSettings;
   const status = { textContent: "" };
-  const select = { isConnected: true, disabled: true, value: "", options: [], dataset: {},
+  const select = { isConnected: true, disabled: true, value: "", options: [],
     replaceChildren(option) { this.options = [option]; this.value = option.value; },
-    add(option) { this.options.push(option); },
-    addEventListener(_type, handler) { this.change = handler; } };
-  events.bindServicePicker({ querySelector: selector => selector === "#profileServiceEvent" ? select : status }, 12);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(select.value, "");
-  assert.equal(select.options.map(row => row.value).join(','), ',latest,other');
-  await select.change();
-  assert.equal(prompts.length, 0);
-  select.value = "latest";
-  await select.change();
-  assert.equal(posts.length, 0);
-  assert.equal(select.value, "");
-  accepted = true;
-  select.value = "latest";
-  await select.change();
-  assert.deepEqual(posts[0], { action: "assign", customerId: "12", eventId: "latest", token: "original-token" });
+    add(option) { this.options.push(option); } };
+  const form = { querySelector: selector => selector === "#profileServiceEvent" ? select : status };
+  await events.bindServicePicker(form, 12);
   assert.equal(status.textContent, "Бүртгэлтэй: New event");
+  assert.equal(select.value, "");
+  assert.equal(select.options.map(row => row.value).join(','), ',latest,other,!clear');
+  assert.equal(events.serviceSelection(form), undefined, "Default keeps the existing membership");
   select.value = "other";
-  await select.change();
-  assert.match(prompts.at(-1), /New event.*Another event/);
+  assert.equal(events.serviceSelection(form), "other");
+  assert.equal(status.textContent, "Бүртгэлтэй: New event", "Draft selection does not claim to be saved");
   select.value = "!clear";
-  await select.change();
-  assert.equal(posts[2].eventId, "");
-  assert.equal(posts[2].token, "new-token");
-  assert.equal(status.textContent, "");
+  assert.equal(events.serviceSelection(form), "", "An explicit cancellation is distinct from the default");
+  assert.deepEqual(requests, [["events.php?customerId=12", "GET"]]);
+  events.invalidateMembershipCache();
+  await events.bindServicePicker(form, 12);
+  assert.equal(requests.length, 2);
 });
 
 test("events, friend rewards, and automatic campaigns use distinct UI flows", () => {

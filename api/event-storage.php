@@ -105,13 +105,31 @@ function event_assign_customer(array $events, string $customerId, string $eventI
     return $events;
 }
 
-function event_record_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $today): array
+function event_service_for_registration(array $customer, string $serviceId, string $salon): array
 {
     $services = array_values(array_filter($customer['serviceHistory'] ?? [], static fn($row) =>
         is_array($row) && (string)($row['id'] ?? '') === $serviceId && in_array($row['kind'] ?? '', ['single', 'course'], true)
         && empty($row['deleted']) && empty($row['deletedAt']) && ($salon === '' || $salon === ($row['salon'] ?? ''))));
     if ($serviceId === '' || count($services) !== 1) throw new DomainException('Тохирох үйлчилгээ олдсонгүй.');
-    $service = $services[0];
+    return $services[0];
+}
+
+function event_register_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $actor, string $now, string $today): array
+{
+    $service = event_service_for_registration($customer, $serviceId, $salon);
+    $serviceSalon = (string)($service['salon'] ?? '');
+    if ($serviceSalon === '') throw new DomainException('Үйлчилгээний салбар сонгоно уу.');
+    $customerId = (string)$customer['id'];
+    $membership = event_membership_state($events, $customerId, $today);
+    if ($membership['eventId'] !== $eventId) {
+        $events = event_assign_customer($events, $customerId, $eventId, $membership['token'], $serviceSalon, $actor, $now, $today);
+    }
+    return $eventId === '' ? $events : event_record_service($events, $customer, $eventId, $serviceId, $salon, $today);
+}
+
+function event_record_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $today): array
+{
+    $service = event_service_for_registration($customer, $serviceId, $salon);
     foreach ($events as &$event) {
         if (($event['id'] ?? '') !== $eventId || !event_accepts_registrations($event, $today)) continue;
         foreach ($event['registrations'] as &$registration) {

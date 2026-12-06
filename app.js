@@ -1955,6 +1955,7 @@ async function saveServerStateNow() {
     serverStorageRevision = Number(result.revision || serverStorageRevision);
     serverScopeRevision = Number(result.scopeRevision ?? serverScopeRevision);
     applyServerSectionRevisions(result.sectionRevisions || {});
+    if (Object.hasOwn(result.sectionRevisions || {}, "_events")) window.EventSettings?.invalidateMembershipCache();
     // Do not mark unrelated views current from a partial save. Their last
     // fetched revision intentionally stays old so a later visit refreshes them.
     savingSections.forEach(key => {
@@ -14804,9 +14805,7 @@ function bindProfileServiceInlineForm(customer) {
       return;
     }
     const rule = !editingItem && !prepaid ? getRule() : null;
-    const eventPicker = form.querySelector("#profileServiceEvent");
-    if (eventPicker?.dataset.eventPending) { showToast("Арга хэмжээний бүртгэл дуусахыг хүлээнэ үү."); return; }
-    const serviceEvent = !editingItem ? eventPicker?.dataset.serviceEvent : "";
+    const serviceEvent = !editingItem ? globalThis.window?.EventSettings?.serviceSelection?.(form) : undefined;
     const historyItem = {
       id: editingItem?.id || entityId("svc"),
       kind,
@@ -14861,7 +14860,7 @@ function bindProfileServiceInlineForm(customer) {
       if (editingItem.promotionSnapshot) historyItem.promotionSnapshot = editingItem.promotionSnapshot;
       if (editingItem.requestedPromotionId) historyItem.requestedPromotionId = editingItem.requestedPromotionId;
       if (editingItem.friendVisitId) historyItem.friendVisitId = editingItem.friendVisitId;
-      if (editingItem.eventParticipationId) historyItem.eventParticipationId = editingItem.eventParticipationId;
+      if (typeof editingItem.eventParticipationId === "string") historyItem.eventParticipationId = editingItem.eventParticipationId;
       if (kind === "course" && Array.isArray(editingItem.visits) && editingItem.visits.length) {
         historyItem.visits = editingItem.visits;
         historyItem.visitsTotal = editingItem.visitsTotal || historyItem.visitsTotal;
@@ -14903,7 +14902,7 @@ function bindProfileServiceInlineForm(customer) {
       }
       customer.serviceHistory[editingIndex] = historyItem;
     } else {
-      if (serviceEvent) historyItem.eventParticipationId = serviceEvent;
+      if (serviceEvent !== undefined) historyItem.eventParticipationId = serviceEvent;
       customer.serviceHistory.unshift(historyItem);
       if (priceParts.promotionSnapshot) historyItem.promotionSnapshot = priceParts.promotionSnapshot;
       else if (rule) historyItem.requestedPromotionId = rule.id;

@@ -1042,12 +1042,17 @@ try {
                     if ($oldEventRefs[$cid][$id] !== $eventId) throw new DomainException('Өмнөх үйлчилгээний арга хэмжээний түүхийг солихгүй.');
                     continue;
                 }
-                if ($eventId === '') continue;
+                // No key means the default (leave membership alone); an
+                // explicit empty value is the existing cancellation option.
+                if (!array_key_exists('eventParticipationId', $service)) continue;
+                if (!is_string($service['eventParticipationId'])) throw new DomainException('Арга хэмжээний сонголт буруу байна.');
                 $role = $user['role'] ?? '';
                 $salon = $role === 'salon' ? (string)($user['salon'] ?? '') : '';
                 if (!in_array($role, ['admin', 'manager', 'salon'], true) || ($role === 'salon' && $salon === '')) throw new DomainException('Арга хэмжээний бүртгэл хийх эрхгүй.');
                 $events ??= load_all_sections($pdo, ['_events'])['_events'] ?? [];
-                $events = event_record_service($events, $profile, $eventId, $id, $salon, friend_discount_day());
+                $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Ulaanbaatar'));
+                $events = event_register_service($events, $profile, $eventId, $id, $salon, (string)$user['username'],
+                    $now->format(DATE_ATOM), $now->format('Y-m-d'));
             }
         }
         if ($events !== null) $sections['_events'] = $events;

@@ -1,4 +1,4 @@
-/* Event records use a dedicated endpoint; never save them as generic state. */
+/* Event management uses its own endpoint. Service enrollment is committed server-side with the service. */
 function offerStatusToggle(kind, id, active, disabled = false) {
   const safeId = String(id ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const label = { events: "Арга хэмжээ идэвхтэй эсэх", promotions: "Урамшуулал идэвхтэй эсэх", discounts: "Хямдрал идэвхтэй эсэх" }[kind];
@@ -36,6 +36,7 @@ window.EventSettings = (() => {
   let loading = null;
   let entryNeedsLoad = true;
   const profileDrafts = new Map();
+  const clearServiceEvent = "!clear";
   let reportKey = "";
   let reportSequence = 0;
   let reportCatalogLoadedAt = 0;
@@ -94,9 +95,7 @@ window.EventSettings = (() => {
     draw();
     try {
       await serverApi("events.php", { method: "POST", body: JSON.stringify(payload) });
-      for (const draft of profileDrafts.values()) draft.fetchedAt = 0;
-      reportKey = "";
-      reportCatalogLoadedAt = 0;
+      invalidateMembershipCache();
       if (payload.action !== "toggle") reset();
       if (loading) await loading;
       await load();
@@ -107,6 +106,11 @@ window.EventSettings = (() => {
       note(error.message, true);
       if (error.status === 409) await load().then(() => note(error.message, true));
     } finally { busy = false; draw(); }
+  }
+  function invalidateMembershipCache() {
+    profileDrafts.clear();
+    reportKey = "";
+    reportCatalogLoadedAt = 0;
   }
   function render() {
     const form = el("eventForm");
@@ -169,7 +173,7 @@ window.EventSettings = (() => {
     const id = String(customerId);
     let draft = profileDrafts.get(id);
     if (!draft) {
-      draft = { saved: "", token: "", events: [], busy: false, fetchedAt: 0, loading: null };
+      draft = { saved: "", events: [], fetchedAt: 0, loading: null };
       profileDrafts.set(id, draft);
     }
     if (!draft.loading && (!draft.fetchedAt || Date.now() - draft.fetchedAt > 30000)) {
@@ -178,7 +182,6 @@ window.EventSettings = (() => {
           const result = await serverApi(`events.php?customerId=${encodeURIComponent(id)}`);
           draft.events = Array.isArray(result.events) ? result.events : [];
           draft.saved = result.membership.eventId;
-          draft.token = result.membership.token;
           draft.fetchedAt = Date.now();
         } finally { draft.loading = null; }
       })();
@@ -188,69 +191,28 @@ window.EventSettings = (() => {
     return { events, selected: events.find(event => event.id === draft.saved) };
   }
 
-  async function selectServiceEvent(customerId, eventId) {
-    const id = String(customerId);
-    const draft = profileDrafts.get(id);
-    if (!draft?.token || draft.busy || String(selectedCustomer()?.id) !== id) return false;
-    if (draft.saved === eventId) return true;
-    const event = draft.events.find(row => row.id === eventId);
-    if (eventId && !event) return;
-    const prior = draft.events.find(row => row.id === draft.saved);
-    const confirmation = !eventId ? `«${prior?.name || "Арга хэмжээ"}»-ний бүртгэлийг цуцлах уу?`
-      : prior ? `«${prior.name}»-ийн бүртгэлийг «${event.name}» болгож солих уу?`
-      : `«${event.name}» арга хэмжээнд бүртгэх үү?`;
-    if (!window.confirm(confirmation)) return;
-    draft.busy = true;
-    try {
-      const result = await serverApi("events.php", { method: "POST", body: JSON.stringify({ action: "assign", customerId: id, eventId, token: draft.token }) });
-      draft.saved = result.membership.eventId;
-      draft.token = result.membership.token;
-      reportKey = "";
-      reportCatalogLoadedAt = 0;
-      showToast(eventId ? "Арга хэмжээнд бүртгэлээ" : "Арга хэмжээний бүртгэлийг цуцаллаа");
-      return true;
-    } catch (error) {
-      if (error.status === 409) draft.fetchedAt = 0;
-      showToast(error.message, "error");
-      return false;
-    } finally { draft.busy = false; }
+  function serviceSelection(form) {
+    const select = form.querySelector("#profileServiceEvent");
+    if (!select?.value || select.disabled) return undefined;
+    return select.value === clearServiceEvent ? "" : select.value;
   }
-  function bindServicePicker(form, customerId) {
+  async function bindServicePicker(form, customerId) {
     const select = form.querySelector("#profileServiceEvent");
     if (!select) return;
     const status = form.querySelector(".profile-service-event-status");
-    const clearValue = "!clear";
-    const refresh = async () => {
-      select.disabled = true;
-      try {
-        const { events, selected } = await serviceEntries(customerId);
-        if (!select.isConnected) return;
-        select.replaceChildren(new Option("–", ""));
-        for (const event of events) select.add(new Option(event.name, event.id));
-        if (selected) select.add(new Option("Арга хэмжээний бүртгэл цуцлах", clearValue));
-        select.value = selected && selected.id === select.dataset.serviceEvent ? selected.id : "";
-        if (!select.value) delete select.dataset.serviceEvent;
-        if (status) status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
-        select.disabled = events.length === 0;
-        if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
-      } catch {
-        if (select.isConnected) status.textContent = "Арга хэмжээний жагсаалтыг уншиж чадсангүй.";
-      }
-    };
-    select.addEventListener("change", async () => {
-      const value = select.value;
-      if (select.disabled) return;
-      if (!value) { delete select.dataset.serviceEvent; return; }
-      select.dataset.eventPending = "1";
-      select.disabled = true;
-      if (typeof syncNativeSelectProxy === "function") syncNativeSelectProxy(select);
-      if (await selectServiceEvent(customerId, value === clearValue ? "" : value)) {
-        select.dataset.serviceEvent = value === clearValue ? "" : value;
-      }
-      delete select.dataset.eventPending;
-      if (select.isConnected) await refresh();
-    });
-    void refresh();
+    select.disabled = true;
+    try {
+      const { events, selected } = await serviceEntries(customerId);
+      if (!select.isConnected) return;
+      select.replaceChildren(new Option("–", ""));
+      for (const event of events) select.add(new Option(event.name, event.id));
+      if (selected) select.add(new Option("Арга хэмжээний бүртгэл цуцлах", clearServiceEvent));
+      if (status) status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
+      select.disabled = events.length === 0;
+      if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
+    } catch {
+      if (select.isConnected && status) status.textContent = "Арга хэмжээний жагсаалтыг уншиж чадсангүй.";
+    }
   }
   async function renderDashboard(force = false) {
     const panel = el("eventDashboard");
@@ -307,12 +269,12 @@ window.EventSettings = (() => {
     } finally { if (sequence === reportSequence) reportLoading = false; }
   }
   return {
-    render, bindServicePicker, renderDashboard,
+    render, bindServicePicker, serviceSelection, invalidateMembershipCache, renderDashboard,
     enter() { entryNeedsLoad = true; },
     get count() { return rows.length; },
     get catalog() { return rows; },
     get hasPending() {
-      if (busy || [...profileDrafts.values()].some(draft => draft.busy)) return true;
+      if (busy) return true;
       if (!el("eventName")) return false;
       if (!editing) return Boolean(el("eventName").value.trim() || el("eventEndDate").value);
       return el("eventName").value !== editing.name || el("eventStartDate").value !== editing.startDate || el("eventEndDate").value !== editing.endDate;

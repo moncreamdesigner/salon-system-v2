@@ -107,4 +107,13 @@ rejects_event(fn() => event_record_service([$paused], $profile, 'unlimited', 'si
 check_event(event_history_rows([$paused], ['12' => $profile], 'Salon 1') === event_history_rows($links, ['12' => $profile], 'Salon 1'), 'Paused event history remains visible');
 $resumed = event_mutate($paused, ['version' => $paused['version'], 'active' => true], 'toggle', 'admin', 'resumed');
 check_event(event_membership_state([$resumed], '12', $today)['eventId'] === 'unlimited', 'Resuming restores the active membership');
+$atServiceSave = event_register_service([$unlimited], $profile, 'unlimited', 'single', 'Salon 1', 'admin', 'saved', $today);
+check_event(event_membership_state($atServiceSave, '12', $today)['eventId'] === 'unlimited', 'Saving the selected service creates the membership');
+check_event(event_history_rows($atServiceSave, ['12' => $profile], 'Salon 1')[0]['service'] === 'Test single', 'The same save links the service');
+check_event(event_register_service($atServiceSave, $profile, 'unlimited', 'single', 'Salon 1', 'admin', 'replay', $today) === $atServiceSave, 'Replaying a save does not duplicate membership or attendance');
+$cancelAtSave = event_register_service($atServiceSave, $profile, '', 'course', 'Salon 1', 'admin', 'saved', $today);
+check_event(event_membership_state($cancelAtSave, '12', $today)['eventId'] === '' && count(event_history_rows($cancelAtSave, ['12' => $profile], 'Salon 1')) === 1, 'Explicit cancellation preserves linked history');
+rejects_event(fn() => event_register_service([$unlimited], $profile, 'unlimited', 'missing', '', 'admin', 'saved', $today));
+rejects_event(fn() => event_register_service([$unlimited], $profile, 'unlimited', 'single', 'Other Salon', 'admin', 'saved', $today));
+rejects_event(fn() => event_register_service([$paused], $profile, 'unlimited', 'single', 'Salon 1', 'admin', 'saved', $today));
 echo "events-test: OK\n";
