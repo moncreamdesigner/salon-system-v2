@@ -12,7 +12,7 @@ function temporary_repair_phones(): array
 function temporary_repair_backup(array $sections, string $case = ''): array
 {
     $profiles = [];
-    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], '9' => ['94001169'], default => temporary_repair_phones() } as $phone) {
+    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], '9' => ['94001169'], '10' => ['80089583'], default => temporary_repair_phones() } as $phone) {
         $matched = array_values(array_filter((array)($sections['customers'] ?? []), static fn($row) =>
             is_array($row) && empty($row['deleted']) && empty($row['deletedAt']) && (string)($row['phone'] ?? '') === $phone));
         if (count($matched) !== 1) throw new DomainException('Хэрэглэгчийн бүртгэлийг нэг утгаар таньж чадсангүй. Хуулбар үүсгээгүй.');
@@ -27,6 +27,7 @@ function temporary_repair_plan(array $sections, array $request, string $cutoff):
     if ($case === '6') return temporary_split_bank_payment_plan($sections, $request, $cutoff);
     if ($case === '7' || $case === '8') return temporary_loan_payment_correction_plan($sections, $request, $case);
     if ($case === '9') return temporary_course_closure_repair($sections, $request, $cutoff);
+    if ($case === '10') return temporary_unpaid_black_friday_price_plan($sections, $request);
     $cases = [
         '1' => ['Хуурай үсний курс эмчилгээ', 'course', 449900, '2026-11-17'],
         '2' => ['Тэжээлийн эмчилгээ', 'single', 71900, '2026-11-18'],
@@ -261,6 +262,34 @@ function temporary_loan_payment_correction_plan(array $sections, array $request,
         'date' => $date, 'auditTitle' => 'loan_payment_amount_corrected',
         'token' => hash('sha256', json_encode([$customer, $group, $changes, $meta], JSON_THROW_ON_ERROR))];
     return [$ci, $si, $changes, $preview, $meta];
+}
+
+function temporary_unpaid_black_friday_price_plan(array $sections, array $request): array
+{
+    $campaignDate = '2026-11-17';
+    if (($request['date'] ?? '') !== $campaignDate) throw new DomainException('Black Friday-ийн огноог баталгаажуулна уу.');
+    [$customer] = temporary_repair_backup($sections, '10');
+    $matches = array_filter((array)($customer['serviceHistory'] ?? []), static fn($s) =>
+        is_array($s) && !empty($s['id']) && empty($s['deleted']) && empty($s['deletedAt']) && empty($s['prepaid'])
+        && empty($s['transferClosed']) && empty($s['friendVisitId']) && ($s['kind'] ?? '') === 'single'
+        && ($s['service'] ?? $s['title'] ?? '') === 'Уургийн эмчилгээ'
+        && ($s['date'] ?? '') === '2026-11-25' && ($s['salon'] ?? '') === 'Чингэлтэй салбар' && ($s['staff'] ?? '') === 'Номинзул'
+        && (float)($s['basePrice'] ?? 0) === 139900.0 && (float)($s['price'] ?? 0) === 139900.0 && (float)($s['balance'] ?? 0) === 139900.0
+        && empty($s['payments']) && empty($s['campaignDiscount']) && empty($s['campaignDiscountAmount']));
+    if (count($matches) !== 1) throw new DomainException('11-р сарын 25-ны төлбөр бүртгэгдээгүй нэг үйлчилгээ таарсангүй.');
+    $service = reset($matches);
+    [$ci, $si, $changes, $preview] = service_campaign_reprice_plan($sections, [
+        'customerId' => $customer['id'], 'serviceId' => $service['id'], 'date' => $campaignDate,
+    ], $campaignDate, true);
+    if ((float)$preview['percent'] !== 30.0 || (float)$preview['total'] !== 97930.0
+        || (float)$preview['balance'] !== 97930.0 || (float)$preview['paid'] !== 0.0
+        || strtolower((string)preg_replace('/[\s_-]+/', '', $preview['campaign'])) !== 'blackfriday') {
+        throw new DomainException('Black Friday 30%, 97,930₮-ийн тооцоо таарсангүй.');
+    }
+    $preview['summary'] = '80089583 · 2026-11-25 · Уургийн эмчилгээ · Black Friday 30% · Үнэ ба үлдэгдэл 139,900₮ → 97,930₮. Төлбөр нэмэхгүй. Огноо, ажилтан хэвээр.';
+    $preview['auditTitle'] = 'unpaid_service_price_corrected';
+    $preview['token'] = hash('sha256', json_encode(['10', $customer['id'], $service, $changes], JSON_THROW_ON_ERROR));
+    return [$ci, $si, $changes, $preview, ['historicCorrection' => true]];
 }
 
 function service_campaign_reprice_plan(array $sections, array $request, string $cutoff, bool $useRequestedDate = false, bool $allowPendingPrepaid = false, bool $allowNoCampaign = false): array
