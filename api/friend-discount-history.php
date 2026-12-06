@@ -18,6 +18,41 @@ $limit = $size + 1;
 $offset = ($page - 1) * $size;
 $scope = $role === 'salon' ? ' AND s.salon = ?' : '';
 $visitId = "JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.friendVisitId'))";
+if (($_GET['flat'] ?? '') === '1') {
+    $promotionId = "JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.promotionSnapshot.id'))";
+    $clauses = ["s.kind IN ('single', 'course')", "($promotionId IS NOT NULL OR $visitId LIKE 'friend-%')"];
+    $args = [];
+    if ($role === 'salon') { $clauses[] = 's.salon = ?'; $args[] = $salon; }
+    $from = (string)($_GET['from'] ?? '');
+    $to = (string)($_GET['to'] ?? '');
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from)) { $clauses[] = 's.service_date >= ?'; $args[] = $from; }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $to)) { $clauses[] = 's.service_date <= ?'; $args[] = $to; }
+    $name = trim((string)($_GET['name'] ?? ''));
+    $phone = trim((string)($_GET['phone'] ?? ''));
+    $selection = (string)($_GET['selection'] ?? '');
+    if ($name !== '') { $clauses[] = 'LOCATE(?, LOWER(c.display_name)) > 0'; $args[] = function_exists('mb_strtolower') ? mb_strtolower($name) : strtolower($name); }
+    if ($phone !== '') { $clauses[] = 'LOCATE(?, c.phone) > 0'; $args[] = $phone; }
+    if ($selection !== '') { $clauses[] = "COALESCE($promotionId, 'three-friends') = ?"; $args[] = $selection; }
+    $where = implode(' AND ', $clauses);
+    $query = $pdo->prepare("SELECT s.service_date, s.salon, s.payload, c.display_name, c.phone
+        FROM app_service_entities s LEFT JOIN app_customer_entities c ON c.customer_id = s.customer_id
+        WHERE $where ORDER BY s.service_date DESC, s.customer_id DESC, s.service_id DESC LIMIT $limit OFFSET $offset");
+    $query->execute($args);
+    $rows = [];
+    foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $service = json_decode($row['payload'], true) ?: [];
+        $snapshot = $service['promotionSnapshot'] ?? null;
+        $applied = $snapshot ? ($snapshot['applied'] ?? false) : ($service['campaignDiscount']['id'] ?? '') === 'friend-visit';
+        $rows[] = [
+            'date' => $row['service_date'], 'branch' => $row['salon'], 'name' => $row['display_name'] ?: 'Нэргүй хэрэглэгч',
+            'phone' => $row['phone'] ?? '', 'label' => $snapshot['name'] ?? '3 найз', 'service' => $service['service'] ?? $service['title'] ?? '',
+            'percent' => $applied ? (int)($snapshot['percent'] ?? $service['campaignDiscount']['percent'] ?? 0) : 0,
+            'amount' => $applied ? (float)($snapshot['amount'] ?? $service['campaignDiscountAmount'] ?? 0) : 0,
+            'status' => !empty($service['deleted']) || !empty($service['deletedAt']) ? 'Үйлчилгээ устгасан' : ($applied ? 'Урамшуулал хэрэглэсэн' : 'Зарласан хямдрал үйлчилсэн'),
+        ];
+    }
+    json_response(['ok' => true, 'rows' => array_slice($rows, 0, $size), 'hasMore' => count($rows) > $size]);
+}
 $query = $pdo->prepare("WITH history AS (
     SELECT s.service_id, s.customer_id, s.service_date, s.salon, s.payload, $visitId AS visit_id
     FROM app_service_entities s WHERE s.kind IN ('single', 'course')

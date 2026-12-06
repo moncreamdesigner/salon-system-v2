@@ -10,6 +10,7 @@ require_once __DIR__ . '/product-commission.php';
 require_once __DIR__ . '/service-campaigns.php';
 require_once __DIR__ . '/service-campaign-reprice.php';
 require_once __DIR__ . '/friend-discount.php';
+require_once __DIR__ . '/event-storage.php';
 
 verify_same_origin();
 $user = require_auth();
@@ -599,8 +600,15 @@ function assert_customer_operations_unlocked(array $current, array $incoming, st
             if ($completingPrepaid && operational_date_is_locked($serviceDate, $cutoff)) {
                 throw new DomainException('3 хоногоос өмнөх үйлчилгээг нөхөж бүртгэх боломжгүй.');
             }
-            if (!$completingPrepaid && operational_date_is_locked($oldServiceDate, $cutoff) && service_core_for_lock($oldService) !== service_core_for_lock($newService)) {
-                throw new DomainException('3 хоногоос өмнөх үйлчилгээ, оношилгоог засах боломжгүй.');
+            if (!$completingPrepaid && operational_date_is_locked($oldServiceDate, $cutoff)) {
+                $oldCore = service_core_for_lock($oldService);
+                $newCore = service_core_for_lock($newService);
+                // Declining a pending promotion does not change its service,
+                // booked price or any posted payment.
+                if (!empty($oldCore['requestedPromotionId']) && empty($newCore['requestedPromotionId'])) {
+                    unset($oldCore['requestedPromotionId'], $newCore['requestedPromotionId']);
+                }
+                if ($oldCore !== $newCore) throw new DomainException('3 хоногоос өмнөх үйлчилгээ, оношилгоог засах боломжгүй.');
             }
             foreach ([
                 ['key' => 'payments', 'dates' => ['date', 'createdAt']],
@@ -677,7 +685,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $previewRequest = request_payload();
     if (($previewRequest['action'] ?? '') === 'friendDiscountPreview') {
         try {
-            $plan = friend_discount_plan(load_all_sections($pdo, ['customers', 'discounts', '_serviceSettings']), $previewRequest, $user, friend_discount_day());
+            $plan = friend_discount_plan(load_all_sections($pdo, ['customers', 'discounts', '_serviceSettings', 'generalSettings']), $previewRequest, $user, friend_discount_day());
             json_response(['ok' => true, 'rows' => $plan['rows'], 'choices' => $plan['choices'], 'token' => $plan['token']]);
         } catch (DomainException $error) {
             json_response(['ok' => false, 'message' => $error->getMessage()], 422);
@@ -879,6 +887,13 @@ try {
     if ($repriceRequest !== null || $friendRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
     if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8', '10'], true)) $loadKeys[] = 'customerGroups';
     $currentSections = load_all_sections($pdo, $loadKeys);
+    if (is_array($sections['generalSettings'] ?? null) && array_key_exists('promotionRules', $sections['generalSettings'])) {
+        if (($sections['generalSettings']['promotionRules'] ?? null) !== ($currentSections['generalSettings']['promotionRules'] ?? null)
+            && ($user['role'] ?? '') !== 'admin') throw new DomainException('Урамшууллын тохиргоог зөвхөн админ өөрчилнө.');
+        assert_promotion_settings($sections['generalSettings']);
+    } elseif (isset($sections['generalSettings']) && isset($currentSections['generalSettings']['promotionRules'])) {
+        $sections['generalSettings']['promotionRules'] = $currentSections['generalSettings']['promotionRules'];
+    }
     $verifiedCampaignTargets = [];
     $verifiedHistoricalCorrection = null;
     if ($friendRequest !== null) {
@@ -1007,6 +1022,36 @@ try {
         && ($payload['allowBulkRemoval'] ?? false) === true
         && trim((string)($payload['removalReason'] ?? '')) !== '';
     if (!$allowProtectedOverride) assert_operational_lock($currentSections, $sections, $verifiedHistoricalCorrection);
+    if (!$bulkCustomerImport && is_array($sections['customers'] ?? null) && $repriceRequest === null && $friendRequest === null) {
+        $changedIds = array_map('strval', array_column($customerMutations['profiles'] ?? [], 'id'));
+        $oldEventRefs = [];
+        foreach ($currentSections['customers'] ?? [] as $profile) {
+            $cid = (string)($profile['id'] ?? '');
+            if (!in_array($cid, $changedIds, true)) continue;
+            foreach ($profile['serviceHistory'] ?? [] as $service) $oldEventRefs[$cid][(string)$service['id']] = $service['eventParticipationId'] ?? '';
+        }
+        $events = null;
+        foreach ($sections['customers'] as $profile) {
+            $cid = (string)($profile['id'] ?? '');
+            if (!in_array($cid, $changedIds, true)) continue;
+            if (!empty($profile['birthMonthDay']) && !promotion_birthday_valid((string)$profile['birthMonthDay'])) throw new DomainException('Төрсөн сар, өдөр буруу байна.');
+            foreach ($profile['serviceHistory'] ?? [] as $service) {
+                $id = (string)$service['id'];
+                $eventId = (string)($service['eventParticipationId'] ?? '');
+                if (isset($oldEventRefs[$cid][$id])) {
+                    if ($oldEventRefs[$cid][$id] !== $eventId) throw new DomainException('Өмнөх үйлчилгээний арга хэмжээний түүхийг солихгүй.');
+                    continue;
+                }
+                if ($eventId === '') continue;
+                $role = $user['role'] ?? '';
+                $salon = $role === 'salon' ? (string)($user['salon'] ?? '') : '';
+                if (!in_array($role, ['admin', 'manager', 'salon'], true) || ($role === 'salon' && $salon === '')) throw new DomainException('Арга хэмжээний бүртгэл хийх эрхгүй.');
+                $events ??= load_all_sections($pdo, ['_events'])['_events'] ?? [];
+                $events = event_record_service($events, $profile, $eventId, $id, $salon, friend_discount_day());
+            }
+        }
+        if ($events !== null) $sections['_events'] = $events;
+    }
     if ($repriceRequest === null && $friendRequest === null && array_key_exists('customers', $sections) && is_array($sections['customers'])) {
         $queueNormalization = daily_queue_normalize_customers($sections['customers']);
         $sections['customers'] = $queueNormalization['customers'];

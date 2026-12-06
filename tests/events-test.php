@@ -82,4 +82,19 @@ check_event($withEndDate['registrations'] === $unlimitedJoined[0]['registrations
 check_event(event_membership_state([$withEndDate], '12', '2026-12-01')['eventId'] === '', 'A later added end date hides expired events from current selection');
 check_event(event_dashboard_summary([$withEndDate], 'month', '2026-12', '', '')['eventCount'] === 0, 'Closed events disappear from later monthly filters');
 check_event(event_dashboard_summary([$withEndDate], 'all', '2026-12', '', '')['registrations'] === 1, 'Closed events retain historical registration data');
+$profile = ['id' => '12', 'name' => 'Customer', 'phone' => '00112233', 'serviceHistory' => [
+    ['id' => 'single', 'kind' => 'single', 'title' => 'Test single', 'salon' => 'Salon 1', 'date' => '2026-10-31'],
+    ['id' => 'course', 'kind' => 'course', 'title' => 'Test course', 'salon' => 'Salon 1', 'date' => '2026-10-31', 'visits' => []],
+]];
+check_event(event_history_rows($unlimitedJoined, ['12' => $profile], '')[0]['status'] === 'Үйлчилгээний холбоосгүй', 'Do not guess services for old memberships');
+rejects_event(fn() => event_record_service($unlimitedJoined, $profile, 'unlimited', 'single', 'Salon 2', $today));
+$links = event_record_service($unlimitedJoined, $profile, 'unlimited', 'single', 'Salon 1', $today);
+check_event(event_record_service($links, $profile, 'unlimited', 'single', 'Salon 1', $today) === $links, 'Replay cannot duplicate attendance');
+$links = event_record_service($links, $profile, 'unlimited', 'course', 'Salon 1', $today);
+$links[0]['name'] = 'Renamed afterwards';
+$history = event_history_rows($links, ['12' => $profile], 'Salon 1');
+check_event(count($history) === 2 && $history[0]['date'] === '2026-10-31' && $history[1]['date'] === '', 'A course registration is not a completed visit');
+check_event($history[0]['label'] !== 'Renamed afterwards' && event_history_rows($links, ['12' => $profile], 'Salon 2') === [], 'Historical labels and salon scopes must be preserved');
+$profile['serviceHistory'][1]['visits'] = [['date' => '2026-11-04'], ['date' => '2026-11-03']];
+check_event(event_history_rows($links, ['12' => $profile], 'Salon 1')[1]['date'] === '2026-11-03', 'History uses the first completed course visit');
 echo "events-test: OK\n";

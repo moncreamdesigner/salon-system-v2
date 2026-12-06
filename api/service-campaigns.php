@@ -22,10 +22,16 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
             $previous = $old[(string)($customer['id'] ?? '')][(string)($item['id'] ?? '')] ?? null;
             if ($previous) {
                 if (in_array([(string)($customer['id'] ?? ''), (string)($item['id'] ?? '')], $verifiedTargets, true)) continue;
-                foreach (['campaignDiscountAmount', 'campaignDiscount', 'serviceCommissionBasisVersion', 'friendVisitId'] as $key) {
+                foreach (['campaignDiscountAmount', 'campaignDiscount', 'serviceCommissionBasisVersion', 'friendVisitId', 'promotionSnapshot'] as $key) {
                     if (($item[$key] ?? null) != ($previous[$key] ?? null)) throw new DomainException('Өмнө бүртгэсэн үйлчилгээний хямдралын нөхцөлийг автоматаар солих боломжгүй.');
                 }
-                if (!empty($previous['friendVisitId'])) {
+                if (!empty($previous['requestedPromotionId']) && ($item['payments'] ?? []) != ($previous['payments'] ?? [])) {
+                    throw new DomainException('Эхлээд урамшууллын тооцоог баталгаажуулах эсвэл урамшуулалгүй үргэлжлүүлнэ үү.');
+                }
+                if (!empty($item['requestedPromotionId']) && ($item['requestedPromotionId'] !== ($previous['requestedPromotionId'] ?? null))) {
+                    throw new DomainException('Урамшууллыг шинэ үйлчилгээ бүртгэхдээ сонгоно уу.');
+                }
+                if (!empty($previous['friendVisitId']) || !empty($previous['promotionSnapshot'])) {
                     $paid = static fn(array $row): float => array_sum(array_map(static fn($p) =>
                         is_array($p) && empty($p['deleted']) && empty($p['deletedAt']) && empty($p['reversedAt'])
                         ? (float)($p['amount'] ?? $p['paidAmount'] ?? 0) : 0.0, (array)($row['payments'] ?? [])));
@@ -37,7 +43,13 @@ function assert_service_campaign_contracts(array $current, array $incoming, arra
                 continue;
             }
             $snapshot = $item['campaignDiscount'] ?? null;
-            if (!empty($item['friendVisitId']) || ($snapshot['id'] ?? '') === 'friend-visit') throw new DomainException('Найзын хөнгөлөлтийг хамтын ирэлтээр баталгаажуулна уу.');
+            if (!empty($item['requestedPromotionId'])) {
+                $ruleIds = array_column(promotion_rules($current['generalSettings'] ?? []), 'id');
+                if (!in_array($item['requestedPromotionId'], $ruleIds, true) || !empty($item['payments'])
+                    || !empty($item['prepaidPending'])) throw new DomainException('Урамшууллын сонголтыг дахин шалгана уу.');
+            }
+            if (!empty($item['friendVisitId']) || !empty($item['promotionSnapshot']) || ($snapshot['id'] ?? '') === 'friend-visit'
+                || str_starts_with((string)($snapshot['id'] ?? ''), 'promotion:')) throw new DomainException('Урамшууллыг серверээр баталгаажуулна уу.');
             if (!$snapshot) {
                 if ((float)($item['campaignDiscountAmount'] ?? 0) !== 0.0 || !empty($item['serviceCommissionBasisVersion'])) throw new DomainException('Үйлчилгээний хямдралын бүртгэл буруу байна.');
                 continue;

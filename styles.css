@@ -7886,6 +7886,8 @@ td.empty-state {
 .profile-service-event-row label { width: min(100%, 280px); }
 .profile-service-event-row select { width: 100%; }
 .profile-service-event-status:not(:empty) { color: var(--muted); padding-bottom: 10px; }
+.friend-discount-phones[hidden],
+.voucher-role-form label[hidden] { display: none; }
 .offer-tabs { margin-bottom: 16px; }
 .offer-tabs[hidden] { display: none; }
 .offer-friend-history { display: grid; gap: 10px; }

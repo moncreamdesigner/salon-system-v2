@@ -50,6 +50,7 @@ window.EventSettings = (() => {
         const result = await serverApi("events.php");
         rows = result.events;
         draw();
+        if (typeof syncEventHistoryOptions === "function") syncEventHistoryOptions(rows);
         note("");
         if (activeView === "events") renderInfoHeader("events");
       } catch (error) { note(error.message, true); }
@@ -157,7 +158,8 @@ window.EventSettings = (() => {
   async function selectServiceEvent(customerId, eventId) {
     const id = String(customerId);
     const draft = profileDrafts.get(id);
-    if (!draft?.token || draft.busy || String(selectedCustomer()?.id) !== id || draft.saved === eventId) return;
+    if (!draft?.token || draft.busy || String(selectedCustomer()?.id) !== id) return false;
+    if (draft.saved === eventId) return true;
     const event = draft.events.find(row => row.id === eventId);
     if (eventId && !event) return;
     const prior = draft.events.find(row => row.id === draft.saved);
@@ -173,9 +175,11 @@ window.EventSettings = (() => {
       reportKey = "";
       reportCatalogLoadedAt = 0;
       showToast(eventId ? "Арга хэмжээнд бүртгэлээ" : "Арга хэмжээний бүртгэлийг цуцаллаа");
+      return true;
     } catch (error) {
       if (error.status === 409) draft.fetchedAt = 0;
       showToast(error.message, "error");
+      return false;
     } finally { draft.busy = false; }
   }
   function bindServicePicker(form, customerId) {
@@ -191,17 +195,26 @@ window.EventSettings = (() => {
         select.replaceChildren(new Option("–", ""));
         for (const event of events) select.add(new Option(event.name, event.id));
         if (selected) select.add(new Option("Арга хэмжээний бүртгэл цуцлах", clearValue));
-        status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
+        select.value = selected && selected.id === select.dataset.serviceEvent ? selected.id : "";
+        if (!select.value) delete select.dataset.serviceEvent;
+        if (status) status.textContent = selected ? `Бүртгэлтэй: ${selected.name}` : "";
         select.disabled = events.length === 0;
+        if (typeof enhanceNativeSelects === "function") enhanceNativeSelects([select.id]);
       } catch {
         if (select.isConnected) status.textContent = "Арга хэмжээний жагсаалтыг уншиж чадсангүй.";
       }
     };
     select.addEventListener("change", async () => {
       const value = select.value;
-      if (!value || select.disabled) return;
+      if (select.disabled) return;
+      if (!value) { delete select.dataset.serviceEvent; return; }
+      select.dataset.eventPending = "1";
       select.disabled = true;
-      await selectServiceEvent(customerId, value === clearValue ? "" : value);
+      if (typeof syncNativeSelectProxy === "function") syncNativeSelectProxy(select);
+      if (await selectServiceEvent(customerId, value === clearValue ? "" : value)) {
+        select.dataset.serviceEvent = value === clearValue ? "" : value;
+      }
+      delete select.dataset.eventPending;
       if (select.isConnected) await refresh();
     });
     void refresh();
@@ -264,6 +277,7 @@ window.EventSettings = (() => {
     render, bindServicePicker, renderDashboard,
     enter() { entryNeedsLoad = true; },
     get count() { return rows.length; },
+    get catalog() { return rows; },
     get hasPending() {
       if (busy || [...profileDrafts.values()].some(draft => draft.busy)) return true;
       if (!el("eventName")) return false;

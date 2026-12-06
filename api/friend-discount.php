@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/service-campaign-reprice.php';
+require_once __DIR__ . '/promotion-rules.php';
 
 function friend_discount_day(): string
 {
@@ -22,7 +23,7 @@ function friend_discount_eligible(array $service, string $day, string $salon): b
     return in_array($service['kind'] ?? '', ['single', 'course'], true)
         && !empty($service['id']) && empty($service['deleted']) && empty($service['deletedAt'])
         && empty($service['prepaid']) && empty($service['prepaidPending']) && empty($service['transferClosed']) && empty($service['courseClosedWithoutTransfer'])
-        && empty($service['friendVisitId']) && ($service['date'] ?? '') === $day
+        && empty($service['friendVisitId']) && empty($service['promotionSnapshot']) && ($service['date'] ?? '') === $day
         && ($service['salon'] ?? '') === $salon && empty($service['payments'])
         && (float)($service['basePrice'] ?? 0) > 0 && (float)($service['balance'] ?? 0) > 0
         && abs((float)$service['balance'] - friend_discount_service_total($service)) < 0.01;
@@ -35,9 +36,17 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
     $serviceId = (string)($request['serviceId'] ?? '');
     $phones = $request['phones'] ?? null;
     $choices = $request['choices'] ?? [];
+    $ruleId = $request['promotionId'] ?? 'three-friends';
+    $rule = null;
+    foreach (promotion_rules($sections['generalSettings'] ?? []) as $entry) {
+        if ($entry['id'] === $ruleId) { $rule = $entry; break; }
+    }
+    if (!$rule) throw new DomainException('Урамшуулал идэвхгүй эсвэл устсан байна.');
+    $groupPromotion = $rule['type'] === 'group';
+    $minimum = (int)$rule['minimumPeople'] - 1;
     if (!in_array($role, ['admin', 'salon'], true) || !preg_match('/^[1-9]\d*$/D', $customerId) || $serviceId === ''
-        || !is_array($phones) || !array_is_list($phones) || count($phones) < 2 || count($phones) >= 500 || !is_array($choices)) {
-        throw new DomainException('Хамт ирсэн хоёр ба түүнээс олон хүний дугаар оруулна уу.');
+        || !is_array($phones) || !array_is_list($phones) || count($phones) < $minimum || count($phones) >= 500 || (!$groupPromotion && $phones) || !is_array($choices)) {
+        throw new DomainException('Урамшууллын нөхцөлд таарах хамт ирсэн хүний дугаарыг оруулна уу.');
     }
     foreach ($phones as $phone) {
         if (!is_string($phone) || !preg_match('/^\d{8}$/D', $phone)) throw new DomainException('Утасны дугаар 8 оронтой байна.');
@@ -60,6 +69,7 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
     $firstService = count($firstServices) === 1 ? reset($firstServices) : [];
     $salon = (string)($firstService['salon'] ?? '');
     if ($salon === '' || ($role === 'salon' && $salon !== ($user['salon'] ?? ''))
+        || (!empty($firstService['requestedPromotionId']) && $firstService['requestedPromotionId'] !== $ruleId)
         || !friend_discount_eligible($firstService, $day, $salon)) {
         throw new DomainException('Өнөөдрийн өөрийн салбарын, төлбөр бүртгэгдээгүй үйлчилгээнд хэрэглэнэ.');
     }
@@ -82,9 +92,13 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
         $id = (string)$customer['id'];
         $phone = (string)($customer['phone'] ?? '');
         $name = (string)($customer['name'] ?? 'Хэрэглэгч');
+        if (!$groupPromotion && !promotion_person_eligible($customer, $rule['type'], $day, $serviceId)) {
+            throw new DomainException('Хэрэглэгч сонгосон урамшууллын нөхцөлийг хангахгүй байна.');
+        }
         $options = [];
         foreach ($customer['serviceHistory'] ?? [] as $si => $service) {
-            if (is_array($service) && friend_discount_eligible($service, $day, $salon)) $options[$si] = $service;
+            if (is_array($service) && (empty($service['requestedPromotionId']) || $service['requestedPromotionId'] === $ruleId)
+                && friend_discount_eligible($service, $day, $salon)) $options[$si] = $service;
         }
         $desired = $position === 0 ? $serviceId : ($choices[$phone] ?? '');
         if (!$options) throw new DomainException($phone . ' · Энэ салбарт өнөөдрийн төлбөр бүртгэгдээгүй үйлчилгээ олдсонгүй.');
@@ -101,6 +115,8 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
         $oldTotal = friend_discount_service_total($service);
         $changes = [];
         $label = '';
+        $applied = false;
+        $discount = 0;
         if ((float)($service['campaignDiscountAmount'] ?? 0) > 0) {
             // Preserve the price already agreed when this service was registered.
             $label = (string)($service['campaignDiscount']['name'] ?? 'Зарласан хямдрал') . ' ' . (float)($service['campaignDiscount']['percent'] ?? 0) . '%';
@@ -117,17 +133,24 @@ function friend_discount_plan(array $sections, array $request, array $user, stri
                 if ($campaign) $label = $campaign['campaign'] . ' ' . $campaign['percent'] . '%';
             }
             if (!$changes) {
-                $discount = round((float)$service['basePrice'] * 0.10);
+                $percent = (int)$rule['percent'];
+                $discount = round((float)$service['basePrice'] * $percent / 100);
                 $changes = [
-                    'campaignDiscount' => ['id' => 'friend-visit', 'name' => 'Найзын хөнгөлөлт', 'percent' => 10],
+                    'campaignDiscount' => ['id' => $groupPromotion ? 'friend-visit' : 'promotion:' . $rule['id'], 'name' => $rule['name'], 'percent' => $percent],
                     'campaignDiscountAmount' => $discount, 'serviceCommissionBasisVersion' => 1,
                     'balance' => max(0, $oldTotal - $discount),
                 ];
                 if ($service['kind'] === 'single') $changes['price'] = $changes['balance'];
-                $label = 'Найзын 10%';
+                $label = $rule['name'] . ' ' . $percent . '%';
+                $applied = true;
             }
         }
-        $changes['friendVisitId'] = $visitId;
+        if ($groupPromotion) $changes['friendVisitId'] = $visitId;
+        $changes['requestedPromotionId'] = null;
+        $changes['promotionSnapshot'] = [
+            'id' => $rule['id'], 'type' => $rule['type'], 'name' => $rule['name'], 'percent' => $rule['percent'],
+            'date' => $day, 'applied' => $applied, 'amount' => $discount,
+        ];
         $plans[] = [$ci, $si, $changes];
         $proof[] = [$id, $service, $changes];
         $rows[] = ['name' => $name, 'title' => (string)($service['title'] ?? $service['service'] ?? ''), 'discount' => $label,

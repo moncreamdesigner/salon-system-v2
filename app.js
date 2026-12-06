@@ -7758,7 +7758,7 @@ function renderActiveView(name = activeView, { force = false } = {}) {
   else if (name === "vouchers") renderVouchers();
   else if (name === "giftCards") renderGiftCards();
   else if (name === "settingsDiscounts") renderDiscountSettings();
-  else if (name === "events") window.EventSettings.render();
+  else if (name === "events") { window.EventSettings.render(); renderParticipationHistory("events"); }
   else if (name === "friendDiscountHistory") renderFriendDiscountHistory();
   else if (name === "dashboard") renderDashboard();
   else if (name === "settingsHumanResources") renderHumanResources();
@@ -7811,52 +7811,158 @@ function releaseRenderedView(name) {
   renderedViews.delete(name);
 }
 
-let friendHistoryRequest = 0;
 let friendHistoryLoaded = false;
 function resetFriendDiscountHistory() {
-  friendHistoryRequest += 1;
   friendHistoryLoaded = false;
 }
 
 function renderFriendDiscountHistory() {
-  if (!friendHistoryLoaded && document.getElementById("friendDiscountHistoryList")) void loadFriendDiscountHistory(1);
+  renderPromotionSettings();
+  if (!friendHistoryLoaded) {
+    friendHistoryLoaded = true;
+    renderParticipationHistory("promotions", true);
+  }
 }
 
-async function loadFriendDiscountHistory(page) {
-  const list = document.getElementById("friendDiscountHistoryList");
-  const pagination = document.getElementById("friendDiscountHistoryPagination");
-  if (!list || !pagination || activeView !== "friendDiscountHistory") return;
-  friendHistoryLoaded = true;
-  const request = ++friendHistoryRequest;
-  const scope = JSON.stringify(activeAccount);
-  const current = () => request === friendHistoryRequest && list.isConnected
-    && activeView === "friendDiscountHistory" && scope === JSON.stringify(activeAccount);
-  list.textContent = "Найзын хөнгөлөлтийн түүх уншиж байна…";
-  pagination.replaceChildren();
-  try {
-    const result = await serverApi(`friend-discount-history.php?page=${page}`);
-    if (!current()) return;
-    list.innerHTML = (result.visits || []).map(visit => `
-      <section class="panel offer-friend-visit">
-        <div class="offer-friend-visit-heading"><strong>${htmlSafe(visit.date || "—")} · ${htmlSafe(visit.salon || "—")}</strong><span>${visit.people.length} хүн</span></div>
-        <div class="table-wrap"><table class="branch-table"><thead><tr><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Хөнгөлөлт</th><th>Хассан дүн</th></tr></thead>
-          <tbody>${visit.people.map(person => `<tr><td>${htmlSafe(person.name)}</td><td>${htmlSafe(person.title)}${person.removed ? " · Устгасан" : ""}</td>
-          <td>${htmlSafe(person.discount)} ${Number(person.percent)}%</td><td>${money(person.amount)}</td></tr>`).join("")}</tbody></table></div>
-      </section>`).join("") || '<div class="empty-state">Найзын хөнгөлөлт бүртгэгдээгүй байна.</div>';
-    if (page === 1 && !result.hasMore) return;
-    pagination.innerHTML = `<button class="secondary-btn" type="button" data-friend-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Өмнөх</button>
-      <span>${page}</span><button class="secondary-btn" type="button" data-friend-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>`;
-    pagination.querySelectorAll("button").forEach(button => button.addEventListener("click", () => void loadFriendDiscountHistory(Number(button.dataset.friendPage))));
-  } catch (error) {
-    if (!current()) return;
-    list.textContent = error.message || "Түүхийг ачаалж чадсангүй.";
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "secondary-btn";
-    retry.textContent = "Дахин унших";
-    retry.addEventListener("click", () => void loadFriendDiscountHistory(page));
-    pagination.appendChild(retry);
+let promotionRuleEditing = "";
+const promotionTypes = { group: "Хамт ирсэн", first: "Анхны үйлчилгээ", birthday: "Төрсөн өдөр" };
+function renderPromotionSettings() {
+  const host = document.getElementById("promotionRulesSettings");
+  if (!host) return;
+  const rules = servicePromotionRules();
+  const editing = rules.find(rule => rule.id === promotionRuleEditing);
+  const authorized = isAdminAccount();
+  host.innerHTML = `${authorized ? `<form id="promotionRuleForm" class="voucher-role-form">
+    <label>Нэр<input class="input" name="name" maxlength="100" required value="${htmlSafe(editing?.name || "")}"></label>
+    <label>Нөхцөл<select class="input" id="promotionRuleType" name="type">${Object.entries(promotionTypes).map(([key, text]) =>
+      `<option value="${key}" ${key === (editing?.type || "group") ? "selected" : ""}>${text}</option>`).join("")}</select></label>
+    <label>Хувь %<input class="input" name="percent" type="number" min="1" max="100" required value="${editing?.percent ?? 10}"></label>
+    <label>Хүний доод тоо<input class="input" name="minimumPeople" type="number" min="2" max="20" value="${editing?.minimumPeople > 1 ? editing.minimumPeople : 3}"></label>
+    ${editing ? '<button class="secondary-btn" type="button" data-promotion-cancel>Болих</button>' : ""}
+    <button type="submit" class="primary-btn">${editing ? "Хадгалах" : "Нэмэх"}</button>
+  </form>` : ""}<div class="table-wrap voucher-log-table-wrap">
+    <table class="voucher-log-table"><thead><tr><th>Нэр</th><th>Нөхцөл</th><th>Хувь</th><th>Хүний доод тоо</th>${authorized ? "<th>Үйлдэл</th>" : ""}</tr></thead>
+    <tbody>${rules.map(rule => `<tr><td>${htmlSafe(rule.name)}</td><td>${promotionTypes[rule.type] || "—"}</td><td>${Number(rule.percent)}%</td><td>${Number(rule.minimumPeople)}</td>
+      ${authorized ? `<td><div class="table-actions"><button class="secondary-btn icon-action" type="button" data-promotion-edit="${htmlSafe(rule.id)}" aria-label="Засах">${editIcon()}</button>
+      <button class="danger-btn icon-danger" type="button" data-promotion-delete="${htmlSafe(rule.id)}" aria-label="Устгах">${trashIcon()}</button></div></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+  if (!authorized) return;
+  const form = host.querySelector("form");
+  const type = form.elements.namedItem("type");
+  const minimum = form.elements.namedItem("minimumPeople");
+  const toggleMinimum = () => { minimum.disabled = type.value !== "group"; minimum.closest("label").hidden = minimum.disabled; };
+  enhanceNativeSelects([type.id]);
+  toggleMinimum();
+  type.addEventListener("change", toggleMinimum);
+  const save = rows => {
+    state.generalSettings = { ...state.generalSettings, promotionRules: rows };
+    promotionRuleEditing = "";
+    saveState(["generalSettings"]);
+    renderPromotionSettings();
+  };
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const name = form.elements.namedItem("name").value.trim();
+    if (!name) return;
+    const row = { id: editing?.id || entityId("promotion"), name, type: type.value,
+      percent: Number(form.elements.namedItem("percent").value), minimumPeople: type.value === "group" ? Number(minimum.value) : 1 };
+    save(editing ? rules.map(rule => rule.id === editing.id ? row : rule) : [...rules, row]);
+  });
+  host.querySelector("[data-promotion-cancel]")?.addEventListener("click", () => { promotionRuleEditing = ""; renderPromotionSettings(); });
+  host.querySelectorAll("[data-promotion-edit]").forEach(button => button.addEventListener("click", () => {
+    promotionRuleEditing = button.dataset.promotionEdit; renderPromotionSettings();
+  }));
+  host.querySelectorAll("[data-promotion-delete]").forEach(button => button.addEventListener("click", async () => {
+    if (!await requireDeleteCode() || !button.isConnected || !isAdminAccount()) return;
+    save(servicePromotionRules().filter(rule => rule.id !== button.dataset.promotionDelete));
+  }));
+}
+
+function syncEventHistoryOptions(options) {
+  document.querySelector('[data-participation-history="events"]')?.updateHistoryOptions?.(options);
+}
+
+function renderParticipationHistory(kind, refresh = false) {
+  const events = kind === "events";
+  const view = events ? "events" : "friendDiscountHistory";
+  const host = document.querySelector(`[data-participation-history="${kind}"]`);
+  const source = document.querySelector("#vouchersView .voucher-log-panel");
+  if (!host || !source) return;
+  const scopeKey = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon]);
+  if (host.firstElementChild) {
+    if (refresh || host.dataset.scopeKey !== scopeKey) host.reloadHistory?.(1);
+    host.dataset.scopeKey = scopeKey;
+    return;
   }
+  const panel = source.cloneNode(true);
+  host.dataset.scopeKey = scopeKey;
+  panel.querySelectorAll(".native-select-proxy").forEach(node => node.remove());
+  const get = id => panel.querySelector(`#${id}`);
+  const from = get("voucherFromFilter"), to = get("voucherToFilter"), name = get("voucherCustomerFilter");
+  const phone = get("voucherPhoneFilter"), selection = get("voucherRoleFilter");
+  const clear = get("voucherClearBtn"), search = get("voucherSearchBtn");
+  const rows = get("voucherLogRows"), pagination = get("voucherPagination");
+  rows.replaceChildren();
+  pagination.replaceChildren();
+  panel.querySelectorAll("[id]").forEach(node => { node.id = `${kind}-${node.id}`; });
+  selection.classList.remove("native-select-hidden");
+  selection.setAttribute("aria-label", events ? "Арга хэмжээ" : "Урамшуулал");
+  const all = events ? "Бүх арга хэмжээ" : "Бүх урамшуулал";
+  selection.replaceChildren(new Option(all, ""));
+  for (const input of [from, to, name, phone]) input.value = "";
+  const columns = ["Огноо", "Хэрэглэгч", "Утас", "Салбар", events ? "Арга хэмжээ" : "Урамшуулал", "Үйлчилгээ", ...(events ? [] : ["Хувь", "Хөнгөлсөн дүн"]), "Төлөв"];
+  panel.querySelector("thead tr").innerHTML = columns.map(label => `<th>${label}</th>`).join("");
+  host.append(panel);
+  const showOptions = options => {
+    const selected = selection.value;
+    selection.replaceChildren(new Option(all, ""));
+    for (const option of options) selection.add(new Option(option.name, option.id));
+    selection.value = [...selection.options].some(item => item.value === selected) ? selected : "";
+    enhanceNativeSelects([selection.id]);
+  };
+  host.updateHistoryOptions = showOptions;
+  if (events) showOptions(window.EventSettings?.catalog || []);
+  else showOptions(servicePromotionRules());
+  let sequence = 0;
+  let query = {};
+  const draw = async page => {
+    const request = ++sequence;
+    const scope = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon]);
+    const current = () => sequence === request && panel.isConnected && activeView === view && scope === JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon]);
+    rows.innerHTML = `<tr><td colspan="${columns.length}" class="empty-state">Уншиж байна…</td></tr>`;
+    pagination.replaceChildren();
+    try {
+      const params = new URLSearchParams({ ...query, page, ...(events ? { mode: "history" } : { flat: "1" }) });
+      const result = await serverApi(`${events ? "events.php" : "friend-discount-history.php"}?${params}`);
+      if (!current()) return;
+      rows.innerHTML = (result.rows || []).map(row => {
+        const cells = [row.date || row.registeredOn || "—", row.name, row.phone, row.branch, row.label, row.service,
+          ...(events ? [] : [row.percent ? `${Number(row.percent)}%` : "—", row.amount ? money(row.amount) : "—"]), row.status];
+        return `<tr>${cells.map(cell => `<td>${htmlSafe(cell || "—")}</td>`).join("")}</tr>`;
+      }).join("") || `<tr><td colspan="${columns.length}" class="empty-state">Тохирох бүртгэл алга.</td></tr>`;
+      if (page > 1 || result.hasMore) {
+        pagination.innerHTML = `<button class="secondary-btn" type="button" ${page === 1 ? "disabled" : ""}>Өмнөх</button>
+          <span>${page}</span><button class="secondary-btn" type="button" ${result.hasMore ? "" : "disabled"}>Дараах</button>`;
+        const [prev, next] = pagination.querySelectorAll("button");
+        prev.addEventListener("click", () => void draw(page - 1));
+        next.addEventListener("click", () => void draw(page + 1));
+      }
+    } catch (error) {
+      if (!current()) return;
+      rows.innerHTML = `<tr><td colspan="${columns.length}" class="empty-state">${htmlSafe(error.message || "Түүхийг уншиж чадсангүй.")}</td></tr>`;
+    }
+  };
+  const submit = () => {
+    query = { from: from.value, to: to.value, name: name.value.trim(), phone: phone.value.trim(), selection: selection.value };
+    void draw(1);
+  };
+  search.addEventListener("click", submit);
+  clear.addEventListener("click", () => { for (const el of [from, to, name, phone, selection]) el.value = ""; syncNativeSelectProxy(selection); submit(); });
+  for (const el of [from, to, name, phone]) el.addEventListener("keydown", event => { if (event.key === "Enter") submit(); });
+  host.reloadHistory = page => {
+    if (!events) showOptions(servicePromotionRules());
+    void draw(page);
+  };
+  void draw(1);
 }
 
 function setView(name) {
@@ -7887,7 +7993,10 @@ function setView(name) {
     resetIncomingViewState(name);
   }
   activeView = name;
-  if (name === "events") window.EventSettings.enter();
+  if (name === "events") {
+    window.EventSettings.enter();
+    if (document.querySelector('[data-participation-history="events"]')?.firstElementChild) renderParticipationHistory("events", true);
+  }
   saveContextView = name;
   try {
     sessionStorage.setItem(ACTIVE_VIEW_SESSION_KEY, name);
@@ -11770,7 +11879,7 @@ function renderServicePaymentSummary(item, paid, historyIndex) {
   return `
     <div class="profile-payment-summary">
       <span>Үндсэн үнэ <strong>${money(basePrice)}</strong></span>
-      ${item.campaignDiscountAmount ? `<span class="payment-discount">${item.campaignDiscount?.id === "friend-visit" ? "Найзын 10%" : item.friendVisitId ? `${htmlSafe(item.campaignDiscount?.name || "Зарласан хямдрал")} ${Number(item.campaignDiscount?.percent || 0)}%` : `${Number(item.campaignDiscount?.percent || 0)}% хямдрал`} <strong>−${money(item.campaignDiscountAmount)}</strong></span>` : ""}
+      ${item.campaignDiscountAmount ? `<span class="payment-discount">${item.promotionSnapshot?.applied ? `${htmlSafe(item.promotionSnapshot.name)} ${Number(item.promotionSnapshot.percent)}%` : item.campaignDiscount?.id === "friend-visit" ? "Найзын 10%" : item.friendVisitId ? `${htmlSafe(item.campaignDiscount?.name || "Зарласан хямдрал")} ${Number(item.campaignDiscount?.percent || 0)}%` : `${Number(item.campaignDiscount?.percent || 0)}% хямдрал`} <strong>−${money(item.campaignDiscountAmount)}</strong></span>` : ""}
       ${item.productDiscountAmount ? `<span class="payment-discount">Барааны хямдрал <strong>−${money(item.productDiscountAmount)}</strong></span>` : ""}
       ${extras.masterStaffFee ? `<span>Мастер массажист <strong>${money(extras.masterStaffFee)}</strong></span>` : ""}
       ${extras.vipRoomFee ? `<span>Вип өрөө <strong>${money(extras.vipRoomFee)}</strong></span>` : ""}
@@ -11781,9 +11890,9 @@ function renderServicePaymentSummary(item, paid, historyIndex) {
         : overpaid
           ? `<span class="payment-overpaid">Илүү төлөлт <strong>${money(overpaid)}</strong></span>`
           : (balance ? `<span class="red">Үлдэгдэл <strong>${money(balance)}</strong></span>` : `<span>Төлбөр хаагдсан</span>`)}
-      <button class="${balance ? "primary-btn" : "secondary-btn payment-closed"} profile-payment-open" type="button" data-history-index="${historyIndex}" aria-expanded="${item.paymentFormOpen ? "true" : "false"}"><span>Төлбөр төлөх</span><span class="payment-open-arrow${item.paymentFormOpen ? " open" : ""}" aria-hidden="true"></span></button>
+      ${item.requestedPromotionId ? `<span>Урамшууллын тооцоо хүлээгдэж байна</span>` : `<button class="${balance ? "primary-btn" : "secondary-btn payment-closed"} profile-payment-open" type="button" data-history-index="${historyIndex}" aria-expanded="${item.paymentFormOpen ? "true" : "false"}"><span>Төлбөр төлөх</span><span class="payment-open-arrow${item.paymentFormOpen ? " open" : ""}" aria-hidden="true"></span></button>`}
     </div>
-    ${item.paymentFormOpen ? renderInlinePaymentForm(item, historyIndex, balance) : ""}
+    ${item.paymentFormOpen && !item.requestedPromotionId ? renderInlinePaymentForm(item, historyIndex, balance) : ""}
     ${paymentChips}
   `;
 }
@@ -11927,7 +12036,6 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
   const transferInfo = courseTransferInfo(item);
   const allowCreditTransfer = item.kind === "course" && transferInfo.unusedVisits > 0 && transferInfo.paid > 0 && !item.transferClosed;
   const allowSalary = customer?.type === "Ажилтан";
-  const allowFriendDiscount = friendDiscountVisible(item, amount);
   return `
     <form class="inline-payment-form" data-history-index="${historyIndex}">
       <div class="inline-payment-grid">
@@ -11947,39 +12055,51 @@ function renderInlinePaymentForm(item, historyIndex, balance) {
           <input class="input inline-payment-date" type="date" value="${todayText()}" required>
         </label>
         <label class="inline-payment-method-field">Төлбөрийн арга
-          <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}${allowFriendDiscount ? '<option value="friend_discount" data-select-divider>Найзын хөнгөлөлт</option>' : ""}</select>
+          <select class="input inline-payment-method">${item.friendVisitId ? '<option value="" selected disabled>Төлбөрийн арга сонгох</option>' : ""}${paymentMethodOptions(selectedMethod, { allowCreditTransfer, allowSalary, creditBalance })}</select>
         </label>
         <button class="primary-btn inline-payment-submit" type="submit" ${!selectedMethod || (amount <= 0 && !allowCreditTransfer) ? "disabled" : ""}>Хадгалах</button>
       </div>
       ${renderPaymentMethodExtra(selectedMethod, item, customer)}
-      ${allowFriendDiscount ? `<div class="friend-discount-fields hidden">
-        <div class="friend-discount-phones">${friendDiscountPhoneInput(1)}${friendDiscountPhoneInput(2)}
-          <button class="secondary-btn friend-discount-add" type="button" aria-label="Хүн нэмэх">+</button>
-        </div>
-        <div class="friend-discount-choices" hidden></div>
-        <div class="friend-discount-quote" hidden></div>
-        <div class="friend-discount-actions"><button class="secondary-btn friend-discount-check" type="button">Тооцоог шалгах</button>
-          <span class="friend-discount-message" role="status"></span>
-        </div>
-      </div>` : ""}
     </form>
   `;
 }
 
-function friendDiscountVisible(item, balance) {
-  return ["single", "course"].includes(item.kind) && item.id && item.date === todayText() && balance > 0
-    && !(item.payments || []).length && !item.prepaid && !item.deleted && !item.deletedAt && !item.friendVisitId
-    && !item.transferClosed && !item.courseClosedWithoutTransfer
-    && (activeAccount.role !== "salon" || item.salon === activeAccount.salon);
-}
-
-function friendDiscountPhoneInput(index) {
-  return `<input class="input friend-discount-phone" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="Хамт ирсэн хүн ${index}" placeholder="Утасны дугаар ${index}">`;
+function friendDiscountPhoneInput(index, value = "") {
+  return `<input class="input friend-discount-phone" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" value="${htmlSafe(value)}" aria-label="Хамт ирсэн хүн ${index}" placeholder="Утасны дугаар ${index}">`;
 }
 
 let friendDiscountSaving = false;
 
-function bindFriendDiscount(form, method, customer, item) {
+const servicePromotionReviews = new Map();
+function servicePromotionRules() {
+  return state.generalSettings?.promotionRules ?? [
+    { id: "three-friends", name: "3 найз", type: "group", percent: 10, minimumPeople: 3 },
+    { id: "first-service", name: "Анхны үйлчилгээ", type: "first", percent: 10, minimumPeople: 1 },
+    { id: "birthday", name: "Төрсөн өдөр", type: "birthday", percent: 10, minimumPeople: 1 }
+  ];
+}
+
+function currentServicePromotionReview(customer) {
+  const live = servicePromotionReviews.get(String(customer.id));
+  if (live && customer.serviceHistory?.some(row => String(row.id) === live.serviceId && row.requestedPromotionId && !row.deleted && !row.deletedAt)) return live;
+  if (live) servicePromotionReviews.delete(String(customer.id));
+  const item = customer.serviceHistory?.find(row => row.requestedPromotionId && !row.promotionSnapshot && !row.deleted && !row.deletedAt);
+  if (!item) return null;
+  const rule = servicePromotionRules().find(entry => entry.id === item.requestedPromotionId);
+  return { serviceId: String(item.id), rule: rule || { id: item.requestedPromotionId, name: "Урамшуулал", minimumPeople: 1 }, unavailable: !rule,
+    phones: rule?.type === "group" ? Array.from({ length: rule.minimumPeople - 1 }, () => "") : [] };
+}
+
+function eligibleServicePromotion(customer, rule, date) {
+  const history = customer.serviceHistory || [];
+  if (rule.type === "first") return !history.some(row => (row.promotionSnapshot?.type === "first" && row.promotionSnapshot.applied)
+    || (!row.deleted && !row.deletedAt && ((row.kind === "single" && row.date && !row.prepaidPending) || (row.kind === "course" && row.visits?.length))));
+  if (rule.type === "birthday") return customer.birthMonthDay === date.slice(5)
+    && !history.some(row => row.promotionSnapshot?.type === "birthday" && row.promotionSnapshot.applied && row.promotionSnapshot.date?.slice(0, 4) === date.slice(0, 4));
+  return rule.type === "group";
+}
+
+function bindFriendDiscount(form, customer, item, review) {
   const fields = form.querySelector(".friend-discount-fields");
   if (!fields) return;
   const phonesBox = fields.querySelector(".friend-discount-phones");
@@ -12009,19 +12129,18 @@ function bindFriendDiscount(form, method, customer, item) {
     }
   });
   choicesBox.addEventListener("change", () => invalidate());
-  method.addEventListener("change", () => invalidate(true));
-  add.addEventListener("click", () => {
+  add?.addEventListener("click", () => {
     if (busy) return;
     add.insertAdjacentHTML("beforebegin", friendDiscountPhoneInput(phonesBox.querySelectorAll("input").length + 1));
     add.previousElementSibling.focus();
     invalidate(true);
   });
   button.addEventListener("click", async () => {
-    if (busy || friendDiscountSaving || method.value !== "friend_discount") return;
+    if (busy || friendDiscountSaving) return;
     const phones = [...phonesBox.querySelectorAll("input")].map(input => input.value).filter(Boolean);
     const choices = Object.fromEntries([...choicesBox.querySelectorAll("select")].map(select => [select.dataset.phone, select.value]));
-    if (phones.length < 2 || phones.some(phone => !/^\d{8}$/.test(phone))) {
-      message.textContent = "Дор хаяж 2 хүний 8 оронтой дугаар оруулна уу.";
+    if (phones.length < review.rule.minimumPeople - 1 || phones.some(phone => !/^\d{8}$/.test(phone))) {
+      message.textContent = `Дор хаяж ${review.rule.minimumPeople - 1} хүний 8 оронтой дугаар оруулна уу.`;
       return;
     }
     if (new Set(phones).size !== phones.length || phones.includes(String(customer.phone))) {
@@ -12029,7 +12148,7 @@ function bindFriendDiscount(form, method, customer, item) {
       return;
     }
     const applying = Boolean(token);
-    const request = { customerId: customer.id, serviceId: item.id, phones, choices, token };
+    const request = { customerId: customer.id, serviceId: item.id, phones, choices, token, promotionId: review.rule.id };
     const requestGeneration = generation;
     const inputs = [...fields.querySelectorAll("input, select, button")];
     const selectedCustomerId = Number(customer.id);
@@ -12042,7 +12161,7 @@ function bindFriendDiscount(form, method, customer, item) {
       if (!form.isConnected || generation !== requestGeneration) return;
       const result = IS_LOCAL_RUNTIME
         ? await serverApi("friend-discount-local", { method: "POST", body: JSON.stringify({
-            request, applying, sections: { customers: state.customers, discounts: state.discounts, _serviceSettings: { data: serviceSettingsData } },
+            request, applying, sections: { customers: state.customers, discounts: state.discounts, generalSettings: state.generalSettings, _serviceSettings: { data: serviceSettingsData } },
           }) })
         : applying
           ? await serverApi("state.php", { method: "PUT", body: JSON.stringify({
@@ -12050,6 +12169,7 @@ function bindFriendDiscount(form, method, customer, item) {
             }) })
           : await serverApi("state.php", { method: "POST", body: JSON.stringify({ ...request, action: "friendDiscountPreview" }) });
       if (applying) {
+        servicePromotionReviews.delete(String(customer.id));
         if (IS_LOCAL_RUNTIME) {
           const touched = new Map((result.customers || []).map(row => [Number(row.id), row]));
           state.customers = state.customers.map(row => touched.get(Number(row.id)) || row);
@@ -12077,7 +12197,7 @@ function bindFriendDiscount(form, method, customer, item) {
           renderProfile();
           renderInfoHeader(activeView);
         }
-        showToast("Хөнгөлөлт хэрэглэгдлээ. Төлбөрийн аргаа сонгоно уу.");
+        showToast("Тооцоо баталгаажлаа. Төлбөрийн аргаа сонгоно уу.");
         return;
       }
       if (!form.isConnected || generation !== requestGeneration) return;
@@ -12100,8 +12220,8 @@ function bindFriendDiscount(form, method, customer, item) {
       } else {
         choicesBox.hidden = true;
         token = result.token || "";
-        button.textContent = token ? "Хамт ирсэн — хэрэглэх" : "Тооцоог шалгах";
-        message.textContent = token ? "Бүгд хамт ирснийг шалгаад батална уу." : "";
+        button.textContent = token ? "Урамшуулал хэрэглэх" : "Тооцоог шалгах";
+        message.textContent = token && review.rule.type === "group" ? "Бүгд хамт ирснийг шалгаад батална уу." : "";
       }
     } catch (error) {
       if (!form.isConnected || generation !== requestGeneration) return;
@@ -12739,6 +12859,7 @@ function renderProfileInfoPanel(customer) {
         <div><span>Утас</span><strong>${customer.phone || "—"}</strong></div>
         <div><span>Төрөл</span><strong>${customer.type || "—"}</strong></div>
         <div><span>Нас</span><strong>${customerAge(customer) || "—"}</strong></div>
+        ${customer.birthMonthDay && /^\d{2}-\d{2}$/.test(customer.birthMonthDay) ? `<div><span>Төрсөн сар, өдөр</span><strong>${htmlSafe(customer.birthMonthDay)}</strong></div>` : ""}
         <div><span>Хүйс</span><strong>${customer.gender || "—"}</strong></div>
         <div><span>Дүүрэг</span><strong>${customer.district || "—"}</strong></div>
         <div><span>Хороо</span><strong>${customer.khoroo || "—"}</strong></div>
@@ -12748,6 +12869,7 @@ function renderProfileInfoPanel(customer) {
           <label><span>Нэр</span><input class="input" id="profileInfoName" value="${customer.name || ""}" required></label>
           <label><span>Утас</span><input class="input" id="profileInfoPhone" value="${customer.phone || ""}" inputmode="numeric" maxlength="8" required></label>
           <label><span>Нас</span><input class="input" id="profileInfoAge" type="number" min="0" value="${customerAge(customer) || ""}" required></label>
+          <label><span>Төрсөн сар, өдөр</span><input class="input" id="profileInfoBirthMonthDay" value="${htmlSafe(customer.birthMonthDay || "")}" placeholder="MM-DD" maxlength="5"></label>
           <label><span>Хүйс</span><select class="input" id="profileInfoGender"><option ${customer.gender === "Эмэгтэй" ? "selected" : ""}>Эмэгтэй</option><option ${customer.gender === "Эрэгтэй" ? "selected" : ""}>Эрэгтэй</option></select></label>
           <label><span>Дүүрэг</span><select class="input" id="profileInfoDistrict" required>${districtOptions(customer.district || "")}</select></label>
           <label><span>Хороо</span><input class="input" id="profileInfoKhoroo" value="${customer.khoroo || ""}" required></label>
@@ -12999,7 +13121,27 @@ function profileServiceTabsHtml(kind) {
   `;
 }
 
+function renderServicePromotionReview(review) {
+  return `<form id="profileServiceForm" class="profile-inline-service-form" data-promotion-review>
+    <strong>${htmlSafe(review.rule.name)}${review.unavailable ? " · Тохиргооноос хасагдсан" : ` · ${Number(review.rule.percent)}%`}</strong>
+    <div class="friend-discount-fields">
+      <div class="friend-discount-phones" ${review.rule.type === "group" ? "" : "hidden"}>${review.phones.map((phone, index) => friendDiscountPhoneInput(index + 1, phone)).join("")}
+        <button class="secondary-btn friend-discount-add" type="button" aria-label="Хүн нэмэх">+</button>
+      </div>
+      <div class="friend-discount-choices" hidden></div>
+      <div class="friend-discount-quote" hidden></div>
+      <div class="friend-discount-actions">
+        <button class="secondary-btn friend-discount-check" type="button" ${review.unavailable ? "disabled" : ""}>Тооцоог шалгах</button>
+        <button class="secondary-btn service-promotion-skip" type="button">Урамшуулалгүй үргэлжлүүлэх</button>
+        <span class="friend-discount-message" role="status"></span>
+      </div>
+    </div>
+  </form>`;
+}
+
 function renderProfileServiceInlineForm(customer) {
+  const review = currentServicePromotionReview(customer);
+  if (review && !Number.isInteger(customer.profileServiceEditingIndex)) return renderServicePromotionReview(review);
   const showSalon = ["admin", "manager"].includes(activeAccount.role);
   const salonLocked = isSalonAccount();
   const showDiagnosisSalon = showSalon || salonLocked;
@@ -13086,8 +13228,12 @@ function renderProfileServiceInlineForm(customer) {
         <label for="profileServiceEvent">Арга хэмжээ
           <select class="input" id="profileServiceEvent" disabled><option value="">–</option></select>
         </label>
+        ${["admin", "salon"].includes(activeAccount.role) ? `<label for="profileServicePromotion">Урамшуулал
+          <select class="input" id="profileServicePromotion"><option value="">–</option></select>
+        </label>` : ""}
         <span class="profile-service-event-status" role="status"></span>
-      </div>` : ""}
+      </div>
+      <div class="friend-discount-phones profile-service-promotion-phones" hidden></div>` : ""}
       <div class="profile-service-submit-row">
         <div id="profileServicePrice" class="profile-service-price-breakdown"></div>
         <div class="form-actions">
@@ -13788,7 +13934,7 @@ function renderProfile() {
   const period = groupPeriodInfo(group);
   const nextTier = nextBonusTierInfo(bonus.spent);
   const editingService = Number.isInteger(customer.profileServiceEditingIndex);
-  const addingService = Boolean(customer.profileServiceOpen && !editingService);
+  const addingService = Boolean((customer.profileServiceOpen || currentServicePromotionReview(customer)) && !editingService);
   shell.innerHTML = `
     <section class="profile-content-grid">
       <section class="profile-service-column">
@@ -14092,7 +14238,16 @@ function bindProfileInfoForm(customer) {
       return;
     }
     if (rejectDuplicateCustomerPhone(phone, customer.id)) return;
+    const birthMonthDay = formValue("profileInfoBirthMonthDay").trim();
+    if (birthMonthDay) {
+      const date = new Date(`2000-${birthMonthDay}T00:00:00Z`);
+      if (!/^\d{2}-\d{2}$/.test(birthMonthDay) || !Number.isFinite(date.getTime()) || date.toISOString().slice(5, 10) !== birthMonthDay) {
+        showToast("Төрсөн сар, өдрийг MM-DD хэлбэрээр зөв оруулна уу.", "error");
+        return;
+      }
+    }
     const profileUpdate = {
+      birthMonthDay,
       name: formValue("profileInfoName"),
       phone,
       gender: formValue("profileInfoGender"),
@@ -14426,6 +14581,22 @@ function bindProfileKassInlineForm(customer, form) {
 function bindProfileServiceInlineForm(customer) {
   const form = document.getElementById("profileServiceForm");
   if (!form) return;
+  if (form.hasAttribute?.("data-promotion-review")) {
+    const review = currentServicePromotionReview(customer);
+    const item = customer.serviceHistory?.find(row => String(row.id) === review?.serviceId);
+    form.addEventListener("submit", event => event.preventDefault());
+    form.querySelector(".service-promotion-skip").addEventListener("click", () => {
+      if (friendDiscountSaving) return;
+      servicePromotionReviews.delete(String(customer.id));
+      customer.profileServiceOpen = false;
+      if (item) {
+        delete item.requestedPromotionId;
+        saveAndRefreshCustomerProfile("Урамшуулалгүй үргэлжлүүллээ");
+      } else renderProfile();
+    });
+    if (review && item && !review.unavailable) bindFriendDiscount(form, customer, item, review);
+    return;
+  }
   const showSalon = ["admin", "manager"].includes(activeAccount.role);
   const editingIndex = Number.isInteger(customer.profileServiceEditingIndex) ? customer.profileServiceEditingIndex : null;
   const editingItem = editingIndex !== null ? customer.serviceHistory?.[editingIndex] : null;
@@ -14445,12 +14616,43 @@ function bindProfileServiceInlineForm(customer) {
   });
   enhanceNativeSelects(["profileServiceSelect", "profileServiceSalon", ...(formKind === "course" ? [] : ["profileServiceStaff", "profileServiceRoom"])]);
   globalThis.window?.EventSettings?.bindServicePicker(form, customer.id);
+  const promotion = form.querySelector("#profileServicePromotion");
+  const promotionPhones = form.querySelector(".profile-service-promotion-phones");
+  const getRule = () => promotion?.value ? servicePromotionRules().find(rule => rule.id === promotion.value) : null;
+  const refreshPromotions = () => {
+    if (!promotion) return;
+    const date = formValue("profileServiceDate") || todayText();
+    const previous = promotion.value;
+    const prepaid = form.querySelector("#profileServicePrepaid")?.checked;
+    promotion.replaceChildren(new Option("–", ""));
+    if (!prepaid && date === todayText()) {
+      for (const rule of servicePromotionRules().filter(rule => eligibleServicePromotion(customer, rule, date))) {
+        promotion.add(new Option(`${rule.name} · ${rule.percent}%`, rule.id));
+      }
+    }
+    if ([...promotion.options].some(option => option.value === previous)) promotion.value = previous;
+    promotion.disabled = promotion.options.length === 1;
+    if (!promotion.value) { promotionPhones.hidden = true; promotionPhones.replaceChildren(); }
+    enhanceNativeSelects([promotion.id]);
+  };
+  promotion?.addEventListener("change", () => {
+    const rule = getRule();
+    promotionPhones.hidden = rule?.type !== "group";
+    promotionPhones.innerHTML = promotionPhones.hidden ? "" : Array.from({ length: rule.minimumPeople - 1 }, (_, i) => friendDiscountPhoneInput(i + 1)).join("")
+      + '<button class="secondary-btn service-promotion-add" type="button" aria-label="Хүн нэмэх">+</button>';
+  });
+  promotionPhones?.addEventListener("click", event => {
+    const add = event.target.closest(".service-promotion-add");
+    if (add) { add.insertAdjacentHTML("beforebegin", friendDiscountPhoneInput(promotionPhones.querySelectorAll("input").length + 1)); add.previousElementSibling.focus(); }
+  });
+  refreshPromotions();
   form.querySelector("#profileServicePrepaid")?.addEventListener("change", event => {
     form.querySelectorAll("[data-prepaid-hide]").forEach(field => {
       field.hidden = event.target.checked;
       field.querySelectorAll("input, select").forEach(input => { input.disabled = event.target.checked; });
     });
     updateProfileServicePrice(customer);
+    refreshPromotions();
   });
   form.querySelector(".profile-service-cancel-edit")?.addEventListener("click", () => {
     releaseDiagnosisCameraSession();
@@ -14571,6 +14773,7 @@ function bindProfileServiceInlineForm(customer) {
     updateProfileServicePrice(customer);
   });
   document.getElementById("profileServiceDate")?.addEventListener("change", event => {
+    refreshPromotions();
     const serviceSelect = document.getElementById("profileServiceSelect");
     if (serviceSelect && !editingItem) {
       const selected = Number(serviceSelect.value || 0);
@@ -14607,6 +14810,16 @@ function bindProfileServiceInlineForm(customer) {
     const staff = kind === "course" || prepaid ? "" : formValue("profileServiceStaff");
     if (kind !== "course" && !prepaid && !staff) {
       showToast("Ажилтан сонгоно уу");
+      return;
+    }
+    const rule = !editingItem && !prepaid ? getRule() : null;
+    const eventPicker = form.querySelector("#profileServiceEvent");
+    if (eventPicker?.dataset.eventPending) { showToast("Арга хэмжээний бүртгэл дуусахыг хүлээнэ үү."); return; }
+    const serviceEvent = !editingItem ? eventPicker?.dataset.serviceEvent : "";
+    const phones = rule?.type === "group" ? [...promotionPhones.querySelectorAll("input")].map(node => node.value.trim()).filter(Boolean) : [];
+    if (rule?.type === "group" && (phones.length < rule.minimumPeople - 1 || phones.some(phone => !/^\d{8}$/.test(phone))
+      || phones.includes(String(customer.phone)) || new Set(phones).size !== phones.length)) {
+      showToast("Хамт ирсэн хүмүүсийн давхардаагүй, 8 оронтой дугаарыг оруулна уу.", "error");
       return;
     }
     const historyItem = {
@@ -14660,6 +14873,10 @@ function bindProfileServiceInlineForm(customer) {
       historyItem.diagnosisHistory = editingItem.diagnosisHistory || [];
       historyItem.courseSignature = editingItem.courseSignature || null;
       historyItem.paymentFormOpen = editingItem.paymentFormOpen || false;
+      if (editingItem.promotionSnapshot) historyItem.promotionSnapshot = editingItem.promotionSnapshot;
+      if (editingItem.requestedPromotionId) historyItem.requestedPromotionId = editingItem.requestedPromotionId;
+      if (editingItem.friendVisitId) historyItem.friendVisitId = editingItem.friendVisitId;
+      if (editingItem.eventParticipationId) historyItem.eventParticipationId = editingItem.eventParticipationId;
       if (kind === "course" && Array.isArray(editingItem.visits) && editingItem.visits.length) {
         historyItem.visits = editingItem.visits;
         historyItem.visitsTotal = editingItem.visitsTotal || historyItem.visitsTotal;
@@ -14701,7 +14918,12 @@ function bindProfileServiceInlineForm(customer) {
       }
       customer.serviceHistory[editingIndex] = historyItem;
     } else {
+      if (serviceEvent) historyItem.eventParticipationId = serviceEvent;
       customer.serviceHistory.unshift(historyItem);
+      if (rule) {
+        historyItem.requestedPromotionId = rule.id;
+        servicePromotionReviews.set(String(customer.id), { rule, phones, serviceId: String(historyItem.id) });
+      }
     }
     if (!prepaid && date === todayText()) assignDailyQueue(customer, date, salon);
     if (!prepaid) customer.currentTreatment = currentTreatmentFromHistory(customer, historyItem, kind === "course" ? `Курс ${(historyItem.visits || []).length}/${historyItem.visitsTotal}` : "Нэг удаа");
@@ -14787,7 +15009,6 @@ function bindInlinePaymentForms(customer) {
     const giftCardNote = form.querySelector(".inline-payment-extra-note");
     const historyIndex = Number(form.dataset.historyIndex);
     const item = customer.serviceHistory?.[historyIndex];
-    bindFriendDiscount(form, method, customer, item);
     const balance = Number(item?.balance || 0);
     let transferInfo = courseTransferInfo(item);
     const availableCustomerCredit = customerCreditBalance(customer);
@@ -14888,7 +15109,6 @@ function bindInlinePaymentForms(customer) {
     });
     const updatePaymentExtras = () => {
       const value = method?.value ?? "card";
-      const friendMode = value === "friend_discount";
       const transferMode = value === "credit_transfer";
       const creditPaymentMode = value === "customer_credit";
       const previousPaymentMode = value === "previous_payment";
@@ -14910,14 +15130,13 @@ function bindInlinePaymentForms(customer) {
       const validCard = Boolean(card && ["fresh", "partial"].includes(giftCardStatus(card)) && Number(card.remainingAmount || 0) > 0);
       giftCardInput?.classList.toggle("gift-card-valid", validCard);
       giftCardInput?.classList.toggle("gift-card-invalid", value === "gift_card" && Boolean(giftCardInput.value.trim()) && !validCard);
-      form.querySelector(".friend-discount-fields")?.classList.toggle("hidden", !friendMode);
-      bonusRow?.classList.toggle("hidden", transferMode || creditPaymentMode || previousPaymentMode || friendMode);
+      bonusRow?.classList.toggle("hidden", transferMode || creditPaymentMode || previousPaymentMode);
       if (previousPaymentMode) setBonusApplied(false);
-      amountField?.classList.toggle("hidden", transferMode || friendMode);
+      amountField?.classList.toggle("hidden", transferMode);
       creditBalanceField?.classList.toggle("hidden", !creditPaymentMode);
       if (amountInput) {
-        amountInput.disabled = transferMode || friendMode;
-        amountInput.required = !transferMode && !friendMode;
+        amountInput.disabled = transferMode;
+        amountInput.required = !transferMode;
       }
       if (transferMode) {
         setBonusApplied(false);
@@ -14937,7 +15156,7 @@ function bindInlinePaymentForms(customer) {
           amountInput.value = moneyInputValue(maxAmount);
         }
         if (submitButton) {
-          submitButton.disabled = !value || friendMode || balance <= 0 || (creditPaymentMode && availableCustomerCredit <= 0) || (value === "gift_card" && !validCard);
+          submitButton.disabled = !value || balance <= 0 || (creditPaymentMode && availableCustomerCredit <= 0) || (value === "gift_card" && !validCard);
           submitButton.textContent = "Хадгалах";
         }
       }
@@ -14960,7 +15179,7 @@ function bindInlinePaymentForms(customer) {
       historyItem.id = historyItem.id || entityId("svc");
       const methodSelect = form.querySelector(".inline-payment-method");
       const selectedMethodValue = methodSelect?.value || "";
-      if (!selectedMethodValue || selectedMethodValue === "friend_discount" || friendDiscountSaving) return;
+      if (!selectedMethodValue || friendDiscountSaving) return;
       if (selectedMethodValue === "salary" && customer?.type !== "Ажилтан") {
         showToast("Цалингаас суутгах аргыг зөвхөн ажилтан хэрэглэнэ", "error");
         return;
@@ -19531,12 +19750,13 @@ function enhanceNativeSelect(select) {
   wrapper.dataset.optionSignature = optionSignature;
   wrapper.innerHTML = `
     <button class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-      <span>${selectedOption?.textContent || ""}</span>
+      <span></span>
     </button>
     <div class="custom-select-menu" role="listbox"></div>
   `;
   const menu = wrapper.querySelector(".custom-select-menu");
   const trigger = wrapper.querySelector(".custom-select-trigger");
+  trigger.querySelector("span").textContent = selectedOption?.textContent || "";
   const paymentMenu = select.classList.contains("inline-payment-method");
   if (paymentMenu) {
     menu.classList.add("payment-dropdown-viewport");

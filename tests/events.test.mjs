@@ -12,7 +12,7 @@ test("the combined menu keeps events first and discounts last", () => {
   assert.match(html, /data-view="events">Хямдрал, арга хэмжээ/);
   assert.match(html, /data-offer-view="events"[\s\S]*data-offer-view="friendDiscountHistory"[\s\S]*data-offer-view="settingsDiscounts"/);
   assert.match(app, /events: \["generalSettings"\]/);
-  assert.match(app, /name === "events"\) window.EventSettings.render\(\)/);
+  assert.match(app, /name === "events"\) \{ window.EventSettings.render\(\); renderParticipationHistory\("events"\)/);
   assert.match(ui, /serverApi\("events.php"/);
   assert.doesNotMatch(ui, /saveState\(/);
 });
@@ -118,7 +118,7 @@ test("service form defaults to no event and only assigns or clears after confirm
   vm.runInContext(ui, context);
   const events = context.window.EventSettings;
   const status = { textContent: "" };
-  const select = { isConnected: true, disabled: true, value: "", options: [],
+  const select = { isConnected: true, disabled: true, value: "", options: [], dataset: {},
     replaceChildren(option) { this.options = [option]; this.value = option.value; },
     add(option) { this.options.push(option); },
     addEventListener(_type, handler) { this.change = handler; } };
@@ -152,10 +152,14 @@ test("events, friend rewards, and automatic campaigns use distinct UI flows", ()
   const tabs = [...markup.matchAll(/data-offer-view="([^"]+)"/g)].map(match => match[1]);
   assert.deepEqual(tabs, ["events", "friendDiscountHistory", "settingsDiscounts"]);
   assert.match(markup, /data-offer-view="friendDiscountHistory"[^>]+>Урамшуулал/);
-  assert.match(markup, /id="friendDiscountHistoryView"[\s\S]*?3 найз · 10%/);
+  assert.match(markup, /id="friendDiscountHistoryView"[\s\S]*?data-participation-history="promotions"/);
   assert.match(app, /!editingItem && \["single", "course"\]\.includes\(kind\)[\s\S]*?id="profileServiceEvent" disabled><option value="">–/);
   assert.doesNotMatch(app, /data-event-customer|loadPaymentEvents|payment-event-entry/);
   assert.match(app, /const campaign = activeCampaignDiscount\(kind, item \|\| \{\}, \{ salon, date:/);
+  assert.match(app, /id="profileServicePromotion"><option value="">–/);
+  assert.doesNotMatch(app, /<option value="friend_discount"/);
+  assert.match(app, /source\.cloneNode\(true\)/);
+  assert.match(ui, /enhanceNativeSelects\(\[select.id\]\)/);
 });
 
 test("payment dropdown fits the greater available space and makes excess options scroll", () => {
@@ -226,7 +230,7 @@ test("creation is cardless, both management titles are removed, and checkbox use
 test("event list loads once per menu entry without an outer card or refresh button", async () => {
   assert.doesNotMatch(html, /id="eventRefresh"|class="panel event-list-panel"/);
   assert.match(html, /class="event-list-section"/);
-  assert.match(app, /if \(name === "events"\) window.EventSettings.enter\(\)/);
+  assert.match(app, /if \(name === "events"\) \{\s*window.EventSettings.enter\(\)/);
   const element = fakeElements(["eventForm", "eventName", "eventStartDate", "eventEndDate", "eventUnlimited", "eventSubmit", "eventCancel", "eventRows", "eventFields", "eventMessage"]);
   element("eventMessage").classList = { toggle() {} };
   element("eventForm").reset = () => {};

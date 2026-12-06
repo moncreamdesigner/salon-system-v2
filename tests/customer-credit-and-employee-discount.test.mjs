@@ -44,8 +44,8 @@ test("transferred course credit is a ledger movement, not new cash revenue", () 
   assert.match(appSource, /type:\s*"credit_payment"/);
   assert.match(appSource, /!\["bonus", "gift_card", "customer_credit", "credit_transfer"/);
   assert.match(appSource, /\["customer_credit", "previous_payment"\]\.includes\(methodSelect\?\.value\) \? null : applyGroupPayment/);
-  assert.match(appSource, /amountInput\.disabled = transferMode \|\| friendMode;/);
-  assert.match(appSource, /amountInput\.required = !transferMode && !friendMode;/);
+  assert.match(appSource, /amountInput\.disabled = transferMode;/);
+  assert.match(appSource, /amountInput\.required = !transferMode;/);
   assert.match(styleSource, /\.inline-payment-extra\.credit-transfer-mode\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(appSource, /inline-payment-credit-balance-field hidden/);
   assert.doesNotMatch(appSource, /Энэ дүн шинэ орлого болон кассын урамшуулалд дахин тооцогдохгүй/);

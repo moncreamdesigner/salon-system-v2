@@ -44,6 +44,46 @@ try {
             $salon = ($user['role'] ?? '') === 'salon' ? (string)$user['salon'] : trim((string)($_GET['salon'] ?? ''));
             json_response(['ok' => true, 'summary' => event_dashboard_summary($allRows, $mode, $month, (string)($_GET['eventId'] ?? ''), $salon)]);
         }
+        if (($_GET['mode'] ?? '') === 'history') {
+            $salon = ($user['role'] ?? '') === 'salon' ? trim((string)($user['salon'] ?? '')) : '';
+            if (!in_array($user['role'] ?? '', ['admin', 'manager', 'salon'], true) || (($user['role'] ?? '') === 'salon' && $salon === '')) json_response(['ok' => false], 403);
+            $eventId = (string)($_GET['selection'] ?? '');
+            $events = array_values(array_filter($allRows, static fn($event) => $eventId === '' || $event['id'] === $eventId));
+            $customers = [];
+            $ids = [];
+            foreach ($events as $event) foreach ($event['registrations'] ?? [] as $registration) {
+                if ($salon === '' || $salon === ($registration['salon'] ?? '') || in_array($salon, array_column($registration['services'] ?? [], 'salon'), true)) {
+                    $ids[(string)$registration['customerId']] = (string)$registration['customerId'];
+                }
+            }
+            $ready = (string)$pdo->query("SELECT meta_value FROM app_meta WHERE meta_key = 'entity_projection_ready' LIMIT 1")->fetchColumn() === '1';
+            if ($ready) {
+                foreach (array_chunk(array_values($ids), 200) as $chunk) {
+                    $marks = implode(',', array_fill(0, count($chunk), '?'));
+                    $query = $pdo->prepare("SELECT customer_id, payload FROM app_customer_entities WHERE customer_id IN ($marks)");
+                    $query->execute($chunk);
+                    while ($hit = $query->fetch(PDO::FETCH_ASSOC)) $customers[(string)$hit['customer_id']] = json_decode($hit['payload'], true) ?: [];
+                }
+            } elseif ($ids) {
+                foreach (json_decode((string)$pdo->query("SELECT payload FROM app_sections WHERE section_key = 'customers' LIMIT 1")->fetchColumn(), true) ?: [] as $customer) {
+                    $id = (string)($customer['id'] ?? '');
+                    if (isset($ids[$id])) $customers[$id] = $customer;
+                }
+            }
+            $from = (string)($_GET['from'] ?? '');
+            $to = (string)($_GET['to'] ?? '');
+            $name = trim((string)($_GET['name'] ?? ''));
+            $phone = trim((string)($_GET['phone'] ?? ''));
+            $rows = array_values(array_filter(event_history_rows($events, $customers, $salon), static function ($row) use ($from, $to, $name, $phone) {
+                $date = $row['date'] ?: $row['registeredOn'];
+                return ($from === '' || $date >= $from) && ($to === '' || $date <= $to)
+                    && ($name === '' || preg_match('/' . preg_quote($name, '/') . '/iu', (string)$row['name']) === 1)
+                    && ($phone === '' || str_contains((string)$row['phone'], $phone));
+            }));
+            usort($rows, static fn($a, $b) => strcmp($b['date'] ?: $b['registeredOn'], $a['date'] ?: $a['registeredOn']));
+            $offset = (max(1, min(100000, (int)($_GET['page'] ?? 1))) - 1) * 20;
+            json_response(['ok' => true, 'rows' => array_slice($rows, $offset, 20), 'hasMore' => count($rows) > $offset + 20]);
+        }
         $rows = array_values(array_filter($allRows, static fn(array $row): bool => empty($row['deletedAt'])));
         usort($rows, static fn(array $a, array $b): int => strcmp($b['startDate'] . $b['id'], $a['startDate'] . $a['id']));
         $result = ['ok' => true, 'events' => array_map('event_public_row', $rows)];
@@ -58,7 +98,7 @@ try {
     $id = (string)($input['id'] ?? '');
     $action = (string)($input['action'] ?? 'save');
     if (!in_array($action, ['save', 'delete', 'assign'], true)) throw new InvalidArgumentException('Арга хэмжээний үйлдэл буруу байна.');
-    if ($action !== 'assign' && (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $id) || filter_var($input['version'] ?? null, FILTER_VALIDATE_INT) === false || (int)$input['version'] < 0)) throw new InvalidArgumentException('Арга хэмжээний дугаар/хувилбар буруу байна.');
+    if (in_array($action, ['save', 'delete'], true) && (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $id) || filter_var($input['version'] ?? null, FILTER_VALIDATE_INT) === false || (int)$input['version'] < 0)) throw new InvalidArgumentException('Арга хэмжээний дугаар/хувилбар буруу байна.');
     $pdo->beginTransaction();
     // Use the same lock as other app-section writers, including future registration
     // mutations, so a registration and deletion cannot race each other.

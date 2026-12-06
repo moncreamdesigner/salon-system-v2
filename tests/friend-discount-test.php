@@ -31,7 +31,7 @@ $request = ['customerId' => 1, 'serviceId' => 'service-1', 'phones' => ['0000000
 $role = ['role' => 'salon', 'salon' => $salon];
 $plan = friend_discount_plan($sections, $request, $role, $today);
 expect_friend(array_column($plan['rows'], 'total') === [90000.0, 450000.0, 350000.0]);
-expect_friend(array_column($plan['rows'], 'discount') === ['Найзын 10%', 'Найзын 10%', 'Black Friday 30%']);
+expect_friend(array_column($plan['rows'], 'discount') === ['3 найз 10%', '3 найз 10%', 'Black Friday 30%']);
 expect_friend(count(friend_discount_plan($sections, array_replace($request, ['phones' => [...$request['phones'], '00000004']]), $role, $today)['rows']) === 4);
 [$updated, $targets] = friend_discount_apply($sections['customers'], $plan);
 expect_friend(array_column($updated, 'groupId') === [12, 12, 34, 0]);
@@ -64,4 +64,38 @@ $paid['customers'][0]['serviceHistory'][0]['payments'][] = ['id' => 'paid', 'amo
 assert_service_campaign_contracts($after, $paid);
 $paid['customers'][0]['serviceHistory'][0]['payments'][0]['amount'] = 100000;
 refuse_friend(fn() => assert_service_campaign_contracts($after, $paid));
+
+$configured = $sections;
+$rules = promotion_rules([]);
+expect_friend(array_column($rules, 'percent') === [10, 10, 10]);
+$rules[0]['percent'] = 15;
+$rules[1]['percent'] = 20;
+$configured['generalSettings'] = ['promotionRules' => $rules];
+assert_promotion_settings($configured['generalSettings']);
+expect_friend(friend_discount_plan($configured, $request, $role, $today)['rows'][0]['total'] === 85000.0);
+expect_friend(friend_discount_plan($configured, $request, $role, $today)['rows'][2]['total'] === 350000.0);
+$first = array_replace($request, ['phones' => [], 'promotionId' => 'first-service']);
+$firstPlan = friend_discount_plan($configured, $first, $role, $today);
+expect_friend($firstPlan['rows'][0]['total'] === 80000.0 && $firstPlan['updates'][0][2]['promotionSnapshot']['applied'] === true);
+$existing = $configured;
+$existing['customers'][0]['serviceHistory'][] = ['id' => 'earlier', 'kind' => 'single', 'date' => '2026-11-30'];
+refuse_friend(fn() => friend_discount_plan($existing, $first, $role, $today));
+$birthday = array_replace($first, ['promotionId' => 'birthday']);
+refuse_friend(fn() => friend_discount_plan($configured, $birthday, $role, $today));
+$configured['customers'][0]['birthMonthDay'] = '12-01';
+$birthdayPlan = friend_discount_plan($configured, $birthday, $role, $today);
+expect_friend($birthdayPlan['rows'][0]['total'] === 90000.0);
+$configured['customers'][0]['serviceHistory'][] = ['id' => 'earlier-birthday', 'kind' => 'single', 'deleted' => true,
+    'promotionSnapshot' => ['type' => 'birthday', 'date' => '2026-12-01', 'applied' => true]];
+refuse_friend(fn() => friend_discount_plan($configured, $birthday, $role, $today));
+expect_friend(promotion_birthday_valid('02-29') && !promotion_birthday_valid('02-30'));
+$configured['generalSettings']['promotionRules'] = [];
+refuse_friend(fn() => friend_discount_plan($configured, $first, $role, $today));
+expect_friend($after['customers'][0]['serviceHistory'][0]['promotionSnapshot']['percent'] === 10);
+$pending = $sections;
+$pending['customers'][0]['serviceHistory'][0]['requestedPromotionId'] = 'first-service';
+$paymentWhilePending = $pending;
+$paymentWhilePending['customers'][0]['serviceHistory'][0]['payments'][] = ['id' => 'paid', 'amount' => 90000, 'method' => 'card'];
+refuse_friend(fn() => assert_service_campaign_contracts($pending, $paymentWhilePending));
+refuse_friend(fn() => friend_discount_plan($pending, $request, $role, $today));
 echo "friend-discount-test: OK\n";

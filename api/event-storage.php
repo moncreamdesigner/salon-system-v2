@@ -90,13 +90,75 @@ function event_assign_customer(array $events, string $customerId, string $eventI
         }
         unset($registration);
         if (!$found && $event['id'] === $eventId) {
-            $event['registrations'][] = ['customerId' => $customerId, 'active' => true, 'version' => 1, 'salon' => $salon, 'registeredAt' => $now, 'createdBy' => $actor];
+            $event['registrations'][] = ['customerId' => $customerId, 'active' => true, 'version' => 1, 'salon' => $salon,
+                'eventName' => $event['name'], 'registeredAt' => $now, 'createdBy' => $actor];
             $changed = true;
         }
         if ($changed) $event['version'] = (int)$event['version'] + 1;
     }
     unset($event);
     return $events;
+}
+
+function event_record_service(array $events, array $customer, string $eventId, string $serviceId, string $salon, string $today): array
+{
+    $services = array_values(array_filter($customer['serviceHistory'] ?? [], static fn($row) =>
+        is_array($row) && (string)($row['id'] ?? '') === $serviceId && in_array($row['kind'] ?? '', ['single', 'course'], true)
+        && empty($row['deleted']) && empty($row['deletedAt']) && ($salon === '' || $salon === ($row['salon'] ?? ''))));
+    if ($serviceId === '' || count($services) !== 1) throw new DomainException('Тохирох үйлчилгээ олдсонгүй.');
+    $service = $services[0];
+    foreach ($events as &$event) {
+        if (($event['id'] ?? '') !== $eventId || !empty($event['deletedAt']) || event_has_ended($event, $today)) continue;
+        foreach ($event['registrations'] as &$registration) {
+            if ((string)($registration['customerId'] ?? '') !== (string)$customer['id'] || !event_registration_active($registration)) continue;
+            foreach ($registration['services'] ?? [] as $link) if ($link['id'] === $serviceId) return $events;
+            $registration['services'][] = ['id' => $serviceId, 'eventName' => $event['name'], 'title' => $service['service'] ?? $service['title'] ?? '',
+                'salon' => $service['salon'] ?? '', 'date' => $service['date'] ?? '', 'recordedOn' => $today, 'received' => ($service['kind'] ?? '') === 'single'
+                    && !empty($service['date']) && empty($service['prepaidPending'])];
+            $event['version'] = (int)$event['version'] + 1;
+            unset($registration, $event);
+            return $events;
+        }
+        unset($registration);
+    }
+    unset($event);
+    throw new DomainException('Арга хэмжээний идэвхтэй бүртгэл олдсонгүй.');
+}
+
+function event_history_rows(array $events, array $customers, string $salon): array
+{
+    $rows = [];
+    foreach ($events as $event) foreach ($event['registrations'] ?? [] as $registration) {
+        $customer = $customers[(string)($registration['customerId'] ?? '')] ?? [];
+        $services = [];
+        foreach ($customer['serviceHistory'] ?? [] as $service) $services[(string)($service['id'] ?? '')] = $service;
+        $links = $registration['services'] ?? [];
+        if (!$links) $links = [['salon' => $registration['salon'] ?? '']];
+        foreach ($links as $link) {
+            $branch = (string)($link['salon'] ?? '');
+            if ($salon !== '' && $salon !== $branch) continue;
+            $service = $services[$link['id'] ?? ''] ?? [];
+            $date = '';
+            if (($service['kind'] ?? '') === 'course') {
+                $dates = array_values(array_filter(array_map(static fn($v) => is_array($v) && empty($v['deleted']) && empty($v['deletedAt']) ? (string)($v['date'] ?? '') : '', $service['visits'] ?? [])));
+                sort($dates);
+                $date = $dates[0] ?? '';
+            } elseif (!empty($service['date']) && empty($service['prepaidPending'])) {
+                $date = (string)$service['date'];
+            } elseif (!empty($link['received'])) {
+                $date = (string)$link['date'];
+            }
+            $rows[] = [
+                'id' => (string)$event['id'], 'label' => (string)($link['eventName'] ?? $registration['eventName'] ?? $event['name']), 'date' => $date,
+                'registeredOn' => substr((string)($registration['registeredAt'] ?? ''), 0, 10), 'branch' => $branch,
+                'name' => $customer['name'] ?? 'Нэргүй хэрэглэгч',
+                'phone' => $customer['phone'] ?? '', 'service' => $link['title'] ?? '',
+                'status' => $date ? 'Үйлчилгээ авсан' : (!event_registration_active($registration) ? 'Бүртгэл цуцалсан'
+                    : (empty($link['id']) ? 'Үйлчилгээний холбоосгүй' : 'Үйлчилгээ аваагүй')),
+            ];
+        }
+    }
+    return $rows;
 }
 
 function event_dashboard_summary(array $events, string $mode, string $month, string $eventId, string $salon): array
