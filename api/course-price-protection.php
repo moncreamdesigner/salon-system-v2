@@ -111,7 +111,7 @@ function assert_service_price_versions_preserved(array $previous, array $next): 
     }
 }
 
-function backup_before_service_price_change(PDO $pdo, int $revision): int
+function backup_before_service_price_change(PDO $pdo, int $revision, string $reason = 'Үйлчилгээний үнэ шинэчлэхийн өмнөх автомат backup'): int
 {
     $data = [];
     foreach ($pdo->query('SELECT section_key, payload FROM app_sections ORDER BY section_key')->fetchAll() as $row) {
@@ -120,6 +120,6 @@ function backup_before_service_price_change(PDO $pdo, int $revision): int
     $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if ($encoded === false) throw new RuntimeException('Үнэ шинэчлэхийн өмнөх backup үүссэнгүй.');
     $statement = $pdo->prepare('INSERT INTO app_backups (revision, reason, payload) VALUES (?, ?, ?)');
-    $statement->execute([$revision, 'Үйлчилгээний үнэ шинэчлэхийн өмнөх автомат backup', $encoded]);
+    $statement->execute([$revision, $reason, $encoded]);
     return (int)$pdo->lastInsertId();
 }

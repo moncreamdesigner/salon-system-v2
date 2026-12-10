@@ -695,12 +695,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (($previewRequest['action'] ?? '') === 'temporaryRepairBackup') {
         try {
             $case = (string)($previewRequest['case'] ?? '');
-            $targeted = in_array($case, ['6', '7', '8', '10'], true);
+            $targeted = in_array($case, ['6', '7', '8', '10', '12'], true);
             $backupSections = load_all_sections($pdo, $targeted ? ['customers', 'customerGroups'] : ['customers']);
             $profiles = temporary_repair_backup($backupSections, $case);
             $backup = ['capturedAt' => gmdate(DATE_ATOM), 'customers' => $profiles];
             if ($targeted) {
                 $groupIds = [];
+                if ($case === '12') {
+                    if (empty($profiles[0]['groupId'])) throw new DomainException('Холбоотой группийн хуулбар олдсонгүй.');
+                    $groupIds[] = (string)$profiles[0]['groupId'];
+                }
                 foreach ($profiles[0]['serviceHistory'] ?? [] as $history) {
                     foreach ($history['payments'] ?? [] as $payment) {
                         if ($case === '10' && (($payment['method'] ?? '') !== 'card'
@@ -719,7 +723,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     }
     if (($previewRequest['action'] ?? '') !== 'temporaryRepairPreview') json_response(['ok' => false, 'message' => 'Үйлдэл буруу байна.'], 422);
-    $previewSections = load_all_sections($pdo, ['customers', 'customerGroups', 'discounts', '_serviceSettings', 'generalSettings']);
+    $previewSections = load_all_sections($pdo, ['customers', 'customerGroups', 'discounts', '_serviceSettings', 'generalSettings', 'pricePolicy', 'customerTypeRules']);
     try {
         [, , , $preview] = temporary_repair_plan($previewSections, $previewRequest, operational_cutoff($previewSections, []));
         json_response(['ok' => true, 'preview' => $preview]);
@@ -885,7 +889,8 @@ try {
         ? array_values(array_unique(array_merge(array_keys($sections), $mutationKeys, ['generalSettings', '_serviceSettings', 'discounts'])))
         : [];
     if ($repriceRequest !== null || $friendRequest !== null) $loadKeys = array_values(array_unique(array_merge($loadKeys, ['customers', 'audit'])));
-    if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8', '10'], true)) $loadKeys[] = 'customerGroups';
+    if (in_array($repriceRequest['case'] ?? '', ['6', '7', '8', '10', '12'], true)) $loadKeys[] = 'customerGroups';
+    if (($repriceRequest['case'] ?? '') === '12') $loadKeys = array_merge($loadKeys, ['pricePolicy', 'customerTypeRules']);
     $currentSections = load_all_sections($pdo, $loadKeys);
     if (is_array($sections['generalSettings'] ?? null) && array_key_exists('promotionRules', $sections['generalSettings'])) {
         if (($sections['generalSettings']['promotionRules'] ?? null) !== ($currentSections['generalSettings']['promotionRules'] ?? null)
@@ -896,6 +901,7 @@ try {
     }
     $verifiedCampaignTargets = [];
     $verifiedHistoricalCorrection = null;
+    $repairBackupId = null;
     if ($friendRequest !== null) {
         $day = friend_discount_day();
         $plan = friend_discount_plan($currentSections, $friendRequest, $user, $day);
@@ -918,6 +924,15 @@ try {
         $plan = temporary_repair_plan($currentSections, $repriceRequest, operational_cutoff($currentSections, []));
         [$ci, $si, $changes, $preview] = $plan;
         if (!hash_equals($preview['token'], (string)($repriceRequest['token'] ?? ''))) throw new DomainException('Үйлчилгээ эсвэл хямдрал шинэчлэгдсэн байна. Дүнг дахин шалгана уу.');
+        if (($plan[4]['paymentInsert'] ?? false) === true) {
+            $repairBackupId = backup_before_service_price_change($pdo, $currentRevision, 'Нөхөж бүртгэх Black Friday дансны төлбөрийн өмнөх backup');
+            if ($repairBackupId < 1) throw new RuntimeException('Төлбөрийн засварын өмнөх backup үүссэнгүй.');
+            $changes['payments'][0] += [
+                'createdAt' => (new DateTimeImmutable('now', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d H:i:s'),
+                'createdBy' => (string)($user['username'] ?? 'admin'), 'createdById' => (int)($user['id'] ?? 0),
+                'createdByRole' => 'admin',
+            ];
+        }
         $sections['customers'] = $currentSections['customers'];
         $customer =& $sections['customers'][$ci];
         $targets = [];
@@ -943,6 +958,9 @@ try {
                 $verifiedCampaignTargets[] = $target;
                 if ((string)($customer['currentTreatment']['historyId'] ?? '') === (string)$service['id']) {
                     $customer['currentTreatment']['paymentBalance'] = $serviceChanges['balance'];
+                    if (($plan[4]['paymentInsert'] ?? false) === true && $serviceChanges['balance'] === 0) {
+                        $customer['currentTreatment']['stage'] = 'Төлбөр хаагдсан';
+                    }
                 }
             }
             if ($index === $internalSaleIndex && (string)($customer['currentTreatment']['historyId'] ?? '') === (string)$service['id']) {
@@ -1140,6 +1158,7 @@ try {
         'savedSections' => array_keys($sections),
         'savedBy' => $user['username'] ?? 'admin',
         'pricingBackupId' => $pricingBackupId,
+        'repairBackupId' => $repairBackupId,
     ];
     if ($operationId !== '') {
         $operation = $pdo->prepare('INSERT INTO app_operations (operation_id, revision, actor_user_id, actor_username, actor_role, actor_salon, sections, result_payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');

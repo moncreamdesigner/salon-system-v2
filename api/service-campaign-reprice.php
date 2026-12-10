@@ -13,7 +13,7 @@ function temporary_repair_phones(): array
 function temporary_repair_backup(array $sections, string $case = ''): array
 {
     $profiles = [];
-    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], '9' => ['94001169'], '10' => ['80089583'], '11' => ['99118361'], default => temporary_repair_phones() } as $phone) {
+    foreach (match ($case) { '6' => ['89085351'], '7', '8' => ['99040277'], '9' => ['94001169'], '10' => ['80089583'], '11' => ['99118361'], '12' => ['89626541'], default => temporary_repair_phones() } as $phone) {
         $matched = array_values(array_filter((array)($sections['customers'] ?? []), static fn($row) =>
             is_array($row) && empty($row['deleted']) && empty($row['deletedAt']) && (string)($row['phone'] ?? '') === $phone));
         if (count($matched) !== 1) throw new DomainException('Хэрэглэгчийн бүртгэлийг нэг утгаар таньж чадсангүй. Хуулбар үүсгээгүй.');
@@ -30,6 +30,7 @@ function temporary_repair_plan(array $sections, array $request, string $cutoff):
     if ($case === '9') return temporary_course_closure_repair($sections, $request, $cutoff);
     if ($case === '10') return temporary_card_black_friday_price_plan($sections, $request);
     if ($case === '11') return temporary_unpaid_course_promotion_plan($sections, $request);
+    if ($case === '12') return temporary_black_friday_course_transfer_plan($sections, $request);
     $cases = [
         '1' => ['Хуурай үсний курс эмчилгээ', 'course', 449900, '2026-11-17'],
         '2' => ['Тэжээлийн эмчилгээ', 'single', 71900, '2026-11-18'],
@@ -425,6 +426,92 @@ function temporary_unpaid_course_promotion_plan(array $sections, array $request)
         'token' => hash('sha256', json_encode(['11', $customer, $rule, $changes], JSON_THROW_ON_ERROR)),
     ];
     return [array_key_first($customers), $si, $changes, $preview, ['historicCorrection' => true]];
+}
+
+function temporary_black_friday_course_transfer_plan(array $sections, array $request): array
+{
+    $paidDate = '2026-11-17';
+    $courseDate = '2026-12-10';
+    $base = 949900;
+    $paid = 664930;
+    $salon = 'Чингэлтэй салбар';
+    if (($request['date'] ?? '') !== $paidDate) throw new DomainException('11-р сарын 17-ны дансны шилжүүлгийг баталгаажуулна уу.');
+    [$customer] = temporary_repair_backup($sections, '12');
+    $matches = array_filter($customer['serviceHistory'] ?? [], static fn($s) => is_array($s)
+        && !empty($s['id']) && ($s['kind'] ?? '') === 'course' && ($s['date'] ?? '') === $courseDate
+        && ($s['salon'] ?? '') === $salon && empty($s['deleted']) && empty($s['deletedAt'])
+        && preg_match('~^Уургийн курс эмчилгээ(?:\s*/\s*8\s*удаагийн\s*оролт\s*/)?$~u', trim((string)($s['service'] ?? $s['title'] ?? ''))) === 1);
+    if (count($matches) !== 1) throw new DomainException('12-р сарын 10-ны тохирох нэг курс олдсонгүй.');
+    $si = array_key_first($matches);
+    $service = $matches[$si];
+    if ((float)($service['basePrice'] ?? 0) !== (float)$base || (float)($service['price'] ?? 0) !== (float)$base
+        || (float)($service['balance'] ?? -1) !== (float)$base || (int)($service['visitsTotal'] ?? 0) !== 8
+        || !empty($service['payments']) || !empty($service['prepaid']) || !empty($service['transferClosed'])
+        || !empty($service['courseClosedWithoutTransfer']) || !empty($service['creditTransfers'])
+        || !empty($service['campaignDiscount']) || !empty($service['campaignDiscountAmount'])
+        || !empty($service['employeeDiscountAmount']) || !empty($service['promotionSnapshot'])
+        || !empty($service['requestedPromotionId']) || !empty($service['friendVisitId'])) {
+        throw new DomainException('Курсын төлбөр эсвэл үнэ аль хэдийн өөрчлөгдсөн байна. Давхар төлбөр бүртгэхгүй.');
+    }
+    $visits = array_values((array)($service['visits'] ?? []));
+    $visit = $visits[0] ?? [];
+    if (count($visits) !== 1 || !is_array($visit) || (int)($visit['number'] ?? 0) !== 1
+        || ($visit['date'] ?? '') !== $courseDate || ($visit['staff'] ?? '') !== 'Уранцэцэг'
+        || !empty($visit['deleted']) || !empty($visit['deletedAt'])
+        || !empty($visit['vipRoomFee']) || !empty($visit['masterStaffFee'])) {
+        throw new DomainException('12-р сарын 10-ны оролт зурагтай таарсангүй. Бүртгэлд хүрээгүй.');
+    }
+    foreach ($customer['serviceHistory'] ?? [] as $other) {
+        foreach ($other['payments'] ?? [] as $payment) {
+            if (is_array($payment) && empty($payment['reversedAt']) && empty($payment['deleted']) && empty($payment['deletedAt'])
+                && (float)($payment['paidAmount'] ?? $payment['amount'] ?? 0) === (float)$paid
+                && ($payment['date'] ?? '') === $paidDate) {
+                throw new DomainException('11-р сарын 17-ны ижил дүнтэй төлбөр өөр үйлчилгээнд бүртгэлтэй байна.');
+            }
+        }
+    }
+    foreach ($customer['creditLedger'] ?? [] as $entry) {
+        if (in_array((string)$service['id'], [(string)($entry['sourceServiceId'] ?? ''), (string)($entry['targetServiceId'] ?? '')], true)) {
+            throw new DomainException('Курстай холбоотой кредитийн гүйлгээ байгаа тул автоматаар засахгүй.');
+        }
+    }
+    $groups = array_filter($sections['customerGroups'] ?? [], static fn($g) => is_array($g)
+        && !empty($customer['groupId']) && (string)($g['id'] ?? '') === (string)$customer['groupId']);
+    $gi = array_key_first($groups);
+    $group = $groups[$gi] ?? null;
+    $tiers = $sections['pricePolicy']['bonusTiers'] ?? [['threshold' => 0, 'percent' => 2], ['threshold' => 2000000, 'percent' => 3]];
+    $spent = $group['spent2y'] ?? null;
+    $pool = $group['bonusPool'] ?? null;
+    $percent = 0;
+    foreach ($tiers as $tier) {
+        if (is_array($tier) && is_numeric($tier['threshold'] ?? null) && (float)$tier['threshold'] <= (float)$spent + $paid) $percent = (float)($tier['percent'] ?? 0);
+    }
+    if (count($groups) !== 1 || array_map('strval', (array)($group['members'] ?? [])) !== [(string)$customer['id']]
+        || ($customer['type'] ?? 'Хэрэглэгч') !== 'Хэрэглэгч' || ($sections['customerTypeRules']['Хэрэглэгч']['dynamic'] ?? true) !== true
+        || !is_numeric($spent) || (float)$spent < 0 || !is_numeric($pool) || (float)$pool < 0 || (float)$percent !== 2.0) {
+        throw new DomainException('Группийн 2%-ийн бонусын нөхцөл таарсангүй. Төлбөр нэмээгүй.');
+    }
+    [$ci, , $changes, $pricing] = service_campaign_reprice_plan($sections, [
+        'customerId' => $customer['id'], 'serviceId' => $service['id'], 'date' => $paidDate,
+    ], $paidDate, true);
+    if ((float)$pricing['percent'] !== 30.0 || (float)$pricing['total'] !== (float)$paid || (float)$pricing['paid'] !== 0.0
+        || strtolower((string)preg_replace('/[\s_-]+/', '', $pricing['campaign'])) !== 'blackfriday') {
+        throw new DomainException('11-р сарын 17-ны Black Friday 30%, 664,930₮-ийн тооцоо таарсангүй.');
+    }
+    $bonus = (int)round($paid * 0.02);
+    $payment = ['id' => 'repair-case12-' . hash('sha256', (string)$customer['id'] . '/' . (string)$service['id']),
+        'date' => $paidDate, 'dateCorrected' => true, 'amount' => $paid, 'paidAmount' => $paid, 'bonusAmount' => 0,
+        'method' => 'transfer', 'methodLabel' => 'Данс', 'groupId' => $group['id'], 'groupBonusUsed' => 0,
+        'groupPaymentDate' => $paidDate, 'groupSpentAmount' => $paid, 'groupBonusEligibleAmount' => $paid,
+        'groupBonusEarned' => $bonus, 'groupBonusPercent' => 2];
+    $changes = array_replace($changes, ['balance' => 0, 'payments' => [$payment], 'paymentFormOpen' => false]);
+    $groupChanges = ['spent2y' => (float)$spent + $paid, 'bonusPool' => (float)$pool + $bonus];
+    $preview = [
+        'summary' => 'Мэндбаяр · Black Friday 30% · 949,900₮ → 664,930₮ · 2026-11-17 Данс 664,930₮ · Үлдэгдэл 0₮ · Групп бонус +13,299₮ · 2026-12-10-ны оролт, Уранцэцэг хэвээр.',
+        'auditTitle' => 'historical_black_friday_transfer_recorded',
+        'token' => hash('sha256', json_encode(['12', $customer, $group, $changes, $groupChanges], JSON_THROW_ON_ERROR)),
+    ];
+    return [$ci, $si, $changes, $preview, ['historicCorrection' => true, 'paymentInsert' => true, 'groupIndex' => $gi, 'groupChanges' => $groupChanges]];
 }
 
 function service_campaign_reprice_plan(array $sections, array $request, string $cutoff, bool $useRequestedDate = false, bool $allowPendingPrepaid = false, bool $allowNoCampaign = false): array
