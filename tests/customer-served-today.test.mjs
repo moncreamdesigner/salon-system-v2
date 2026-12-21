@@ -72,17 +72,41 @@ test("shows ordered service rows, course visit numbers, and only fetches the nex
   assert.deepEqual(calls, ["customer-served-today.php?page=1", "customer-served-today.php?page=2"]);
 });
 
-test("read-only API scopes data and returns at most thirty distinct customers from today's actual visits", () => {
+test("read-only API scopes and pages today's and historical completed visits, oldest first", () => {
   assert.match(api, /require_auth\(\)/);
   assert.match(api, /Asia\/Ulaanbaatar/);
-  assert.match(api, /s\.service_date = \? AND s\.kind = 'single'/);
-  assert.match(api, /v\.visit_date = \? AND s\.kind = 'course'/);
+  assert.match(api, /s\.service_date <= \?\$singleDateFilter AND s\.kind = 'single'/);
+  assert.match(api, /v\.visit_date <= \?\$visitDateFilter AND s\.kind = 'course'/);
   assert.match(api, /prepaidPending/);
   assert.match(api, /AND s\.salon = \?/);
   assert.match(api, /AND v\.salon = \?/);
-  assert.match(api, /PARTITION BY customer_id\s+ORDER BY started_at IS NULL, started_at/);
-  assert.match(api, /WHERE r\.visit_rank = 1[\s\S]*?ORDER BY r\.started_at IS NULL, r\.started_at/);
+  assert.match(api, /WHERE ends_at <= \? OR \(active_until IS NULL AND service_day < \?\)/);
+  assert.match(api, /PARTITION BY customer_id\s+ORDER BY service_day, started_at IS NULL, started_at/);
+  assert.match(api, /WHERE r\.visit_rank = 1[\s\S]*?ORDER BY r\.service_day, r\.started_at IS NULL, r\.started_at/);
   assert.match(api, /\$pageSize = 30[\s\S]*?\$limit = \$pageSize \+ 1/);
   assert.match(api, /LIMIT \$limit OFFSET \$offset/);
   assert.doesNotMatch(api, /COUNT\(\*\)|app_sections|\$_GET\[['"]salon|INSERT INTO|UPDATE app_|DELETE FROM/);
+});
+
+test("both lists send submitted filters to the server and retain them when moving between pages", async () => {
+  const panel = node();
+  const calls = [];
+  const context = vm.createContext({
+    activeView: "customers", activeAccount: { id: 1 }, htmlSafe: String,
+    serverApi: async path => { calls.push(path); return { items: [], hasMore: false }; },
+  });
+  vm.runInContext(tabs + '\nserviceCustomerQuery = "&q=1234&from=2026-12-01&type=staff";', context);
+  await context.loadServedCustomerPage(panel, 1);
+  await context.loadIncompleteServicePage(panel, 1);
+  assert.deepEqual(calls, [
+    "customer-served-today.php?page=1&q=1234&from=2026-12-01&type=staff",
+    "customer-incomplete-services.php?page=1&q=1234&from=2026-12-01&type=staff",
+  ]);
+  const incomplete = read("../api/customer-incomplete-services.php");
+  for (const endpoint of [api, incomplete]) {
+    assert.match(endpoint, /customer_service_filters\(\$_GET\)/);
+    assert.match(endpoint, /customer_service_customer_conditions\(/);
+    assert.match(endpoint, /customer_service_date_conditions\(/);
+  }
+  assert.match(html, /id="serviceCustomerFilters"/);
 });

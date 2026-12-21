@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/customer-entity-store.php';
+require_once __DIR__ . '/customer-service-filters.php';
 
 verify_same_origin();
 $user = require_auth();
@@ -14,6 +15,11 @@ if (!entity_projection_ready($pdo)) {
     json_response(['ok' => false, 'message' => 'Үйлчилгээний жагсаалт хараахан бэлэн биш байна.'], 503);
 }
 
+$filters = customer_service_filters($_GET);
+if ($filters === null) json_response(['ok' => false, 'message' => 'Хайлтын огноо эсвэл утгыг шалгана уу.'], 422);
+$today = (new DateTimeImmutable('today', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d');
+[$customerFilter, $customerParams] = customer_service_customer_conditions($filters, $today, $branch ? $salon : '');
+[$dateFilter, $dateParams] = customer_service_date_conditions($filters, 'x.opened');
 $pageSize = 30;
 $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $pageSize;
@@ -64,14 +70,14 @@ FROM (
                        AND p.service_id = s.service_id AND p.amount > 0
                        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.deleted')), '') IN $falseValues
                        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.deletedAt')), '') IN $falseValues)
-      ))$scope
+      ))$scope$customerFilter
 ) x
-WHERE CAST(x.done AS UNSIGNED) < x.target
+WHERE CAST(x.done AS UNSIGNED) < x.target$dateFilter
 ORDER BY x.opened IS NULL, x.opened, x.customer_id, x.service_id
 LIMIT $limit OFFSET $offset";
 
 $query = $pdo->prepare($sql);
-$query->execute($branch ? [$salon] : []);
+$query->execute([...($branch ? [$salon] : []), ...$customerParams, ...$dateParams]);
 $items = $query->fetchAll(PDO::FETCH_ASSOC);
 $totalPages = intdiv((int)($items[0]['matched_count'] ?? 0) + $pageSize - 1, $pageSize);
 foreach ($items as $index => $item) unset($items[$index]['matched_count']);

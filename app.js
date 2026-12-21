@@ -3842,13 +3842,13 @@ function customerTypeOptions(selected = "") {
     .map(type => `<option ${type === selected ? "selected" : ""}>${type}</option>`).join("");
 }
 
-function renderCustomerTypeFilter() {
-  const filter = document.getElementById("customerTypeFilter");
+function renderCustomerTypeFilter(id = "customerTypeFilter") {
+  const filter = document.getElementById(id);
   if (!filter) return;
   const current = filter.value || "all";
   const optionMarkup = `
     <option value="all">Бүгд</option>
-    ${state.customerTypes.map(type => `<option value="${type}" ${type === current ? "selected" : ""}>${type}</option>`).join("")}
+    ${state.customerTypes.map(type => `<option value="${htmlSafe(type)}" ${type === current ? "selected" : ""}>${htmlSafe(type)}</option>`).join("")}
   `;
   if (filter.dataset.optionMarkup !== optionMarkup) {
     filter.innerHTML = optionMarkup;
@@ -10016,11 +10016,21 @@ async function loadCustomerDirectory({ silent = false } = {}) {
 let incompleteServiceGeneration = 0;
 const incompleteServiceRequests = new Map();
 let servedCustomerGeneration = 0;
+let serviceCustomerQuery = "";
 
 function selectCustomerServiceTab(selected = "currentServiceTab") {
   incompleteServiceGeneration++;
   servedCustomerGeneration++;
   const current = selected === "currentServiceTab";
+  serviceCustomerQuery = "";
+  const filters = document.getElementById("serviceCustomerFilters");
+  filters?.classList.toggle("hidden", current);
+  if (filters) {
+    // Set values directly; a contained reset event is the user's search action.
+    for (const field of filters.querySelectorAll("input, select")) field.value = field.tagName === "SELECT" ? "all" : "";
+    filters.querySelector("[role=status]").textContent = "";
+    for (const field of filters.querySelectorAll("select")) syncNativeSelectProxy(field);
+  }
   for (const [tabId, panelId] of [["incompleteServiceTab", "incompleteServicePanel"], ["servedCustomerTab", "servedCustomerPanel"]]) {
     const panel = document.getElementById(panelId);
     panel?.classList.toggle("hidden", tabId !== selected);
@@ -10051,7 +10061,40 @@ function bindCustomerServiceTabs() {
   const served = tabs.querySelector("#servedCustomerTab");
   const panel = document.getElementById("incompleteServicePanel");
   const servedPanel = document.getElementById("servedCustomerPanel");
+  const filters = document.getElementById("serviceCustomerFilters");
   const tabList = [current, incomplete, served].filter(Boolean);
+  const runSearch = () => {
+    if (servedPanel && !servedPanel.classList.contains("hidden")) void loadServedCustomerPage(servedPanel, 1);
+    else if (!panel.classList.contains("hidden")) void loadIncompleteServicePage(panel, 1);
+  };
+  filters?.addEventListener("submit", event => {
+    event.preventDefault();
+    const values = new FormData(filters);
+    const from = String(values.get("from") || "");
+    const to = String(values.get("to") || "");
+    const status = filters.querySelector("[role=status]");
+    if (from && to && from > to) {
+      status.textContent = "Эхлэх огноо дуусах огнооноос хойш байж болохгүй.";
+      return;
+    }
+    status.textContent = "";
+    serviceCustomerQuery = "";
+    const params = new URLSearchParams();
+    for (const key of ["q", "from", "to", "type", "work"]) {
+      const value = String(values.get(key) || "").trim();
+      if (value && (!(key === "type" || key === "work") || value !== "all")) params.set(key, value);
+    }
+    if (params.size) serviceCustomerQuery = `&${params}`;
+    runSearch();
+  });
+  filters?.addEventListener("reset", event => {
+    event.preventDefault();
+    for (const field of filters.querySelectorAll("input, select")) field.value = field.tagName === "SELECT" ? "all" : "";
+    for (const field of filters.querySelectorAll("select")) syncNativeSelectProxy(field);
+    filters.querySelector("[role=status]").textContent = "";
+    serviceCustomerQuery = "";
+    runSearch();
+  });
   current.addEventListener("click", resetIncompleteServiceTab);
   incomplete.addEventListener("click", () => {
     if (!panel.classList.contains("hidden")) return;
@@ -10080,10 +10123,10 @@ async function loadIncompleteServicePage(panel, page) {
   panel.innerHTML = '<div class="active-treatment-empty" role="status">Дутуу үйлчилгээг уншиж байна…</div>';
   const stillActive = () => generation === incompleteServiceGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
   try {
-    const key = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon, page]);
+    const key = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon, page, serviceCustomerQuery]);
     let request = incompleteServiceRequests.get(key);
     if (!request) {
-      request = serverApi(`customer-incomplete-services.php?page=${page}`).finally(() => incompleteServiceRequests.delete(key));
+      request = serverApi(`customer-incomplete-services.php?page=${page}${serviceCustomerQuery}`).finally(() => incompleteServiceRequests.delete(key));
       incompleteServiceRequests.set(key, request);
     }
     const result = await request;
@@ -10125,15 +10168,15 @@ async function loadServedCustomerPage(panel, page) {
   panel.innerHTML = '<div class="active-treatment-empty" role="status">Үйлчилгээнд орсон хэрэглэгчдийг уншиж байна…</div>';
   const stillActive = () => generation === servedCustomerGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
   try {
-    const result = await serverApi(`customer-served-today.php?page=${page}`);
+    const result = await serverApi(`customer-served-today.php?page=${page}${serviceCustomerQuery}`);
     if (!stillActive()) return;
     const items = Array.isArray(result.items) ? result.items : [];
     if (!items.length && page > 1) return loadServedCustomerPage(panel, 1);
     panel.innerHTML = items.length ? `
-      <div class="table-wrap"><table aria-label="Өнөөдөр үйлчилгээнд орсон хэрэглэгчид">
-        <thead><tr><th>Орсон цаг</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Ажилтан</th><th></th></tr></thead>
+      <div class="table-wrap"><table aria-label="Үйлчилгээгээ дуусгасан хэрэглэгчид">
+        <thead><tr><th>Орсон огноо, цаг</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Ажилтан</th><th></th></tr></thead>
         <tbody>${items.map(item => `<tr>
-          <td>${htmlSafe(String(item.started_at || "").slice(11, 16) || "—")}</td>
+          <td>${htmlSafe(item.service_day || "—")}${item.started_at ? ` <small>${htmlSafe(String(item.started_at).slice(11, 16))}</small>` : ""}</td>
           <td><strong>${htmlSafe(item.display_name || "")}</strong> <small>${htmlSafe(item.phone || "")}</small></td>
           <td>${htmlSafe(item.title || "—")}${item.kind === "course" && Number(item.visit_number) > 0 ? ` <small>· ${Number(item.visit_number)}-р оролт</small>` : ""}</td>
           <td>${htmlSafe(item.salon || "—")}</td><td>${htmlSafe(item.staff_name || "—")}</td>
@@ -10144,7 +10187,7 @@ async function loadServedCustomerPage(panel, page) {
         <button class="secondary-btn" type="button" data-served-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
         <span>${page}</span>
         <button class="secondary-btn" type="button" data-served-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
-      </div>` : '<div class="active-treatment-empty">Өнөөдөр үйлчилгээнд орсон хэрэглэгч алга.</div>';
+      </div>` : '<div class="active-treatment-empty">Үйлчилгээгээ дуусгасан хэрэглэгч олдсонгүй.</div>';
     panel.querySelectorAll("[data-served-page]").forEach(button => button.addEventListener("click", () => void loadServedCustomerPage(panel, Number(button.dataset.servedPage))));
     panel.querySelectorAll(".served-customer-detail").forEach(button => button.addEventListener("click", () => {
       const id = Number(button.dataset.id);
@@ -10165,8 +10208,9 @@ function renderCustomers() {
   if (!document.getElementById("customersView")?.isConnected) return;
   bindCustomerServiceTabs();
   renderCustomerTypeFilter();
+  renderCustomerTypeFilter("serviceCustomerTypeFilter");
   renderCustomerInlineForm();
-  enhanceNativeSelects(["inlineCustomerGender", "inlineCustomerDistrict", "inlineCustomerType", "inlineCustomerSalon", "customerTypeFilter", "customerWorkFilter"]);
+  enhanceNativeSelects(["inlineCustomerGender", "inlineCustomerDistrict", "inlineCustomerType", "inlineCustomerSalon", "customerTypeFilter", "customerWorkFilter", "serviceCustomerTypeFilter", "serviceCustomerWorkFilter"]);
   const q = submittedListSearchValue("customerSearch").toLowerCase();
   const fromDate = submittedListSearchValue("customerFromFilter");
   const toDate = submittedListSearchValue("customerToFilter");
