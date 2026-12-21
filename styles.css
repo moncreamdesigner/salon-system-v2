@@ -711,7 +711,8 @@ body.sidebar-collapsed .pwa-install-button { padding: 0; }
 }
 
 .customer-service-tabs { margin-bottom: 16px; }
-#incompleteServicePanel .table-wrap { overflow-x: auto; }
+#incompleteServicePanel .table-wrap,
+#servedCustomerPanel .table-wrap { overflow-x: auto; }
 
 .customer-strip-head {
   display: flex;

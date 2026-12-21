@@ -8445,7 +8445,7 @@ function applyActiveAccount(account = {}) {
     salon: String(account.salon || account.salon_name || "")
   };
   if (activeAccount.role === "salon" && !activeAccount.salon) activeAccount.salon = state.salons[0]?.name || "";
-  if (document.getElementById("incompleteServiceTab")?.getAttribute?.("aria-selected") === "true"
+  if (["incompleteServiceTab", "servedCustomerTab"].some(id => document.getElementById(id)?.getAttribute?.("aria-selected") === "true")
     && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) resetIncompleteServiceTab();
   if (activeView === "friendDiscountHistory" && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) {
     resetFriendDiscountHistory();
@@ -10015,24 +10015,31 @@ async function loadCustomerDirectory({ silent = false } = {}) {
 
 let incompleteServiceGeneration = 0;
 const incompleteServiceRequests = new Map();
+let servedCustomerGeneration = 0;
 
-function resetIncompleteServiceTab() {
+function selectCustomerServiceTab(selected = "currentServiceTab") {
   incompleteServiceGeneration++;
-  const panel = document.getElementById("incompleteServicePanel");
-  if (panel) {
-    panel.classList.add("hidden");
-    panel.replaceChildren();
+  servedCustomerGeneration++;
+  const current = selected === "currentServiceTab";
+  for (const [tabId, panelId] of [["incompleteServiceTab", "incompleteServicePanel"], ["servedCustomerTab", "servedCustomerPanel"]]) {
+    const panel = document.getElementById(panelId);
+    panel?.classList.toggle("hidden", tabId !== selected);
+    if (tabId !== selected) panel?.replaceChildren();
   }
-  document.getElementById("activeTreatmentStrip")?.classList.remove("hidden");
-  for (const id of ["customerInlineForm", "customerDirectoryPanel"]) {
-    document.getElementById(id)?.classList.remove("hidden");
+  for (const id of ["activeTreatmentStrip", "customerInlineForm", "customerDirectoryPanel"]) {
+    document.getElementById(id)?.classList.toggle("hidden", !current);
   }
-  for (const [id, isSelected] of [["currentServiceTab", true], ["incompleteServiceTab", false]]) {
+  for (const id of ["currentServiceTab", "incompleteServiceTab", "servedCustomerTab"]) {
+    const isSelected = id === selected;
     const tab = document.getElementById(id);
     tab?.classList.toggle("active", isSelected);
     tab?.setAttribute("aria-selected", String(isSelected));
     if (tab) tab.tabIndex = isSelected ? 0 : -1;
   }
+}
+
+function resetIncompleteServiceTab() {
+  selectCustomerServiceTab();
 }
 
 function bindCustomerServiceTabs() {
@@ -10041,27 +10048,28 @@ function bindCustomerServiceTabs() {
   tabs.dataset.bound = "1";
   const current = tabs.querySelector("#currentServiceTab");
   const incomplete = tabs.querySelector("#incompleteServiceTab");
+  const served = tabs.querySelector("#servedCustomerTab");
   const panel = document.getElementById("incompleteServicePanel");
+  const servedPanel = document.getElementById("servedCustomerPanel");
+  const tabList = [current, incomplete, served].filter(Boolean);
   current.addEventListener("click", resetIncompleteServiceTab);
   incomplete.addEventListener("click", () => {
     if (!panel.classList.contains("hidden")) return;
-    current.classList.remove("active");
-    current.setAttribute("aria-selected", "false");
-    current.tabIndex = -1;
-    incomplete.classList.add("active");
-    incomplete.setAttribute("aria-selected", "true");
-    incomplete.tabIndex = 0;
-    document.getElementById("activeTreatmentStrip").classList.add("hidden");
-    for (const id of ["customerInlineForm", "customerDirectoryPanel"]) {
-      document.getElementById(id)?.classList.add("hidden");
-    }
-    panel.classList.remove("hidden");
+    selectCustomerServiceTab("incompleteServiceTab");
     void loadIncompleteServicePage(panel, 1);
+  });
+  served?.addEventListener("click", () => {
+    if (!servedPanel || !servedPanel.classList.contains("hidden")) return;
+    selectCustomerServiceTab("servedCustomerTab");
+    void loadServedCustomerPage(servedPanel, 1);
   });
   tabs.addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const index = tabList.indexOf(event.target);
+    if (index < 0) return;
     event.preventDefault();
-    const target = event.key === "Home" ? current : event.key === "End" ? incomplete : (event.target === current ? incomplete : current);
+    const step = event.key === "ArrowLeft" ? -1 : 1;
+    const target = event.key === "Home" ? current : event.key === "End" ? tabList.at(-1) : tabList[(index + step + tabList.length) % tabList.length];
     target.focus();
     target.click();
   });
@@ -10109,6 +10117,47 @@ async function loadIncompleteServicePage(panel, page) {
     panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
     panel.querySelector("[role=status]").textContent = error.message || "Жагсаалт ачаалсангүй.";
     panel.querySelector("button").addEventListener("click", () => void loadIncompleteServicePage(panel, page));
+  }
+}
+
+async function loadServedCustomerPage(panel, page) {
+  const generation = ++servedCustomerGeneration;
+  panel.innerHTML = '<div class="active-treatment-empty" role="status">Үйлчилгээнд орсон хэрэглэгчдийг уншиж байна…</div>';
+  const stillActive = () => generation === servedCustomerGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
+  try {
+    const result = await serverApi(`customer-served-today.php?page=${page}`);
+    if (!stillActive()) return;
+    const items = Array.isArray(result.items) ? result.items : [];
+    if (!items.length && page > 1) return loadServedCustomerPage(panel, 1);
+    panel.innerHTML = items.length ? `
+      <div class="table-wrap"><table aria-label="Өнөөдөр үйлчилгээнд орсон хэрэглэгчид">
+        <thead><tr><th>Орсон цаг</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Ажилтан</th><th></th></tr></thead>
+        <tbody>${items.map(item => `<tr>
+          <td>${htmlSafe(String(item.started_at || "").slice(11, 16) || "—")}</td>
+          <td><strong>${htmlSafe(item.display_name || "")}</strong> <small>${htmlSafe(item.phone || "")}</small></td>
+          <td>${htmlSafe(item.title || "—")}${item.kind === "course" && Number(item.visit_number) > 0 ? ` <small>· ${Number(item.visit_number)}-р оролт</small>` : ""}</td>
+          <td>${htmlSafe(item.salon || "—")}</td><td>${htmlSafe(item.staff_name || "—")}</td>
+          <td><button class="secondary-btn compact-action served-customer-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+      <div class="pagination">
+        <button class="secondary-btn" type="button" data-served-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
+        <span>${page}</span>
+        <button class="secondary-btn" type="button" data-served-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
+      </div>` : '<div class="active-treatment-empty">Өнөөдөр үйлчилгээнд орсон хэрэглэгч алга.</div>';
+    panel.querySelectorAll("[data-served-page]").forEach(button => button.addEventListener("click", () => void loadServedCustomerPage(panel, Number(button.dataset.servedPage))));
+    panel.querySelectorAll(".served-customer-detail").forEach(button => button.addEventListener("click", () => {
+      const id = Number(button.dataset.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
+      state.selectedCustomerId = id;
+      setView("profile");
+    }));
+  } catch (error) {
+    if (!stillActive()) return;
+    panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
+    panel.querySelector("[role=status]").textContent = error.message || "Жагсаалт ачаалсангүй.";
+    panel.querySelector("button").addEventListener("click", () => void loadServedCustomerPage(panel, page));
   }
 }
 
