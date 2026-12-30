@@ -23,7 +23,7 @@ if ($filters === null) json_response(['ok' => false, 'message' => 'Хайлты�
 $pageSize = 30;
 $page = max(1, min(10000, (int)($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $pageSize;
-$limit = $pageSize + 1;
+$limit = $pageSize;
 $singleScope = $branch ? ' AND s.salon = ?' : '';
 $visitScope = $branch ? ' AND v.salon = ?' : '';
 $value = static fn(string $table, string $field): string =>
@@ -81,7 +81,7 @@ $sql = "WITH eligible_customers AS (
     FROM completed
 )
 SELECT r.customer_id, c.display_name, c.phone, r.salon, r.title, r.staff_name,
-       r.kind, r.visit_number, r.service_day, r.started_at
+       r.kind, r.visit_number, r.service_day, r.started_at, COUNT(*) OVER () AS matched_count
 FROM ranked r
 JOIN eligible_customers c ON c.customer_id = r.customer_id
 WHERE r.visit_rank = 1
@@ -91,6 +91,6 @@ $query = $pdo->prepare($sql);
 $eventParams = [$today, ...$dateParams, ...($branch ? [$salon] : [])];
 $query->execute([...$customerParams, ...$eventParams, ...$eventParams, $now->format('Y-m-d H:i:s'), $today]);
 $items = $query->fetchAll(PDO::FETCH_ASSOC);
-$hasMore = count($items) > $pageSize;
-if ($hasMore) array_pop($items);
-json_response(['ok' => true, 'date' => $today, 'page' => $page, 'items' => $items, 'hasMore' => $hasMore]);
+$totalPages = intdiv((int)($items[0]['matched_count'] ?? 0) + $pageSize - 1, $pageSize);
+foreach ($items as $index => $item) unset($items[$index]['matched_count']);
+json_response(['ok' => true, 'date' => $today, 'page' => $page, 'items' => $items, 'totalPages' => $totalPages, 'hasMore' => $page < $totalPages]);

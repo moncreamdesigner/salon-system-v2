@@ -33,8 +33,8 @@ test("the balance tab only loads on selection, with a dedicated payment balance 
     document: { getElementById: id => ids[id] }, activeView: "customers", htmlSafe: String, money: sum => `${sum}₮`,
     serverApi: async path => {
       calls.push(path);
-      return { items: [{ customer_id: 1, display_name: "Эхний", first_date: "2026-02-03", balance: "100000.00" },
-        { customer_id: 2, display_name: "Дараагийн", first_date: "2026-03-01", balance: "15000.00" }], hasMore: true };
+      return { items: [{ customer_id: 1, display_name: "Эхний", first_date: "2026-02-03", salon: "Хан-Уул", balance: "100000.00" },
+        { customer_id: 1, display_name: "Эхний", first_date: "2026-03-01", salon: "Чингэлтэй", balance: "15000.00" }], totalPages: 4, hasMore: true };
     },
   });
   vm.runInContext(tabs, scope);
@@ -44,7 +44,8 @@ test("the balance tab only loads on selection, with a dedicated payment balance 
   outstanding.click();
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["customer-outstanding-balances.php?page=1"]);
-  assert.match(panel.innerHTML, /<th>Төлөх үлдэгдэл<\/th>[\s\S]*Эхний[\s\S]*100000₮[\s\S]*Дараагийн[\s\S]*15000₮/);
+  assert.match(panel.innerHTML, /<th>Салбар<\/th><th>Төлөх үлдэгдэл<\/th>[\s\S]*Эхний[\s\S]*Хан-Уул[\s\S]*100000₮[\s\S]*Эхний[\s\S]*Чингэлтэй[\s\S]*15000₮/);
+  assert.match(panel.innerHTML, /<span>1 \/ 4<\/span>/);
   next.click();
   assert.deepEqual(calls, ["customer-outstanding-balances.php?page=1", "customer-outstanding-balances.php?page=2"]);
   current.click();
@@ -56,9 +57,14 @@ test("the balance tab only loads on selection, with a dedicated payment balance 
 test("the balance query sums only positive open balances in scope, then orders by actual earliest visit", () => {
   assert.match(api, /require_auth\(\)/);
   assert.match(api, /s\.salon = \?/);
-  assert.match(api, /v\.salon = \?/);
+  assert.match(api, /s\.salon = d\.salon/);
+  assert.match(api, /v\.salon = d\.salon/);
   assert.match(api, /c\.archived = 0/);
   assert.match(api, /SUM\(\$balance\) AS balance[\s\S]*WHERE \$balance > 0[\s\S]*transferClosed/);
+  assert.match(api, /\$serviceScope\s+GROUP BY s\.customer_id, s\.salon/);
+  assert.match(api, /LEFT JOIN first_visits f ON f\.customer_id = d\.customer_id AND f\.salon = d\.salon/);
+  assert.match(api, /COUNT\(\*\) OVER \(\) AS matched_count/);
+  assert.match(api, /'totalPages' => \$totalPages/);
   assert.match(api, /FROM debts d JOIN app_service_entities s[\s\S]*prepaidPending/);
   assert.match(api, /FROM debts d JOIN app_visit_entities v/);
   assert.match(api, /MIN\(CONCAT\(visit_day[\s\S]*ORDER BY f\.first_visit IS NULL, f\.first_visit/);

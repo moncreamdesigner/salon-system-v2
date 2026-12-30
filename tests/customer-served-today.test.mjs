@@ -60,12 +60,13 @@ test("shows ordered service rows, course visit numbers, and only fetches the nex
     serverApi: async path => {
       calls.push(path);
       return { items: [{ customer_id: 1, display_name: "Эхний", started_at: "2026-12-10 09:30:00", kind: "course", visit_number: 2 },
-        { customer_id: 2, display_name: "Дараагийн", started_at: "2026-12-10 11:00:00" }], hasMore: true };
+        { customer_id: 2, display_name: "Дараагийн", started_at: "2026-12-10 11:00:00" }], totalPages: 3, hasMore: true };
     },
   });
   vm.runInContext(tabs, context);
   await context.loadServedCustomerPage(panel, 1);
   assert.match(panel.innerHTML, /09:30[\s\S]*Эхний[\s\S]*2-р оролт[\s\S]*11:00[\s\S]*Дараагийн/);
+  assert.match(panel.innerHTML, /<span>1 \/ 3<\/span>/);
   assert.deepEqual(calls, ["customer-served-today.php?page=1"]);
   next.click();
   await Promise.resolve();
@@ -83,9 +84,11 @@ test("read-only API scopes and pages today's and historical completed visits, ol
   assert.match(api, /WHERE ends_at <= \? OR \(active_until IS NULL AND service_day < \?\)/);
   assert.match(api, /PARTITION BY customer_id\s+ORDER BY service_day, started_at IS NULL, started_at/);
   assert.match(api, /WHERE r\.visit_rank = 1[\s\S]*?ORDER BY r\.service_day, r\.started_at IS NULL, r\.started_at/);
-  assert.match(api, /\$pageSize = 30[\s\S]*?\$limit = \$pageSize \+ 1/);
+  assert.match(api, /\$pageSize = 30[\s\S]*?\$limit = \$pageSize;/);
+  assert.match(api, /COUNT\(\*\) OVER \(\) AS matched_count[\s\S]*?WHERE r\.visit_rank = 1/);
+  assert.match(api, /'totalPages' => \$totalPages/);
   assert.match(api, /LIMIT \$limit OFFSET \$offset/);
-  assert.doesNotMatch(api, /COUNT\(\*\)|app_sections|\$_GET\[['"]salon|INSERT INTO|UPDATE app_|DELETE FROM/);
+  assert.doesNotMatch(api, /app_sections|\$_GET\[['"]salon|INSERT INTO|UPDATE app_|DELETE FROM/);
 });
 
 test("both lists send submitted filters to the server and retain them when moving between pages", async () => {

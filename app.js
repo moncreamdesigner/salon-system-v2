@@ -10181,6 +10181,7 @@ async function loadServedCustomerPage(panel, page) {
     if (!stillActive()) return;
     const items = Array.isArray(result.items) ? result.items : [];
     if (!items.length && page > 1) return loadServedCustomerPage(panel, 1);
+    const totalPages = Number(result.totalPages);
     panel.innerHTML = items.length ? `
       <div class="table-wrap"><table aria-label="Үйлчилгээгээ дуусгасан хэрэглэгчид">
         <thead><tr><th>Орсон огноо, цаг</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Ажилтан</th><th></th></tr></thead>
@@ -10194,7 +10195,7 @@ async function loadServedCustomerPage(panel, page) {
       </table></div>
       <div class="pagination">
         <button class="secondary-btn" type="button" data-served-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
-        <span>${page}</span>
+        <span>${page}${Number.isSafeInteger(totalPages) && totalPages >= page ? ` / ${totalPages}` : ""}</span>
         <button class="secondary-btn" type="button" data-served-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
       </div>` : '<div class="active-treatment-empty">Үйлчилгээгээ дуусгасан хэрэглэгч олдсонгүй.</div>';
     panel.querySelectorAll("[data-served-page]").forEach(button => button.addEventListener("click", () => void loadServedCustomerPage(panel, Number(button.dataset.servedPage))));
@@ -10222,20 +10223,22 @@ async function loadOutstandingCustomerPage(panel, page) {
     if (!stillActive()) return;
     const items = Array.isArray(result.items) ? result.items : [];
     if (!items.length && page > 1) return loadOutstandingCustomerPage(panel, 1);
+    const totalPages = Number(result.totalPages);
     panel.innerHTML = items.length ? `
       <div class="table-wrap"><table aria-label="Төлбөрийн үлдэгдэлтэй хэрэглэгчид">
-        <thead><tr><th>Эхэлж орсон огноо</th><th>Хэрэглэгч</th><th>Утас</th><th>Төлөх үлдэгдэл</th><th></th></tr></thead>
+        <thead><tr><th>Эхэлж орсон огноо</th><th>Хэрэглэгч</th><th>Утас</th><th>Салбар</th><th>Төлөх үлдэгдэл</th><th></th></tr></thead>
         <tbody>${items.map(item => `<tr>
           <td>${htmlSafe(item.first_date || "—")}${item.first_time ? ` <small>${htmlSafe(item.first_time)}</small>` : ""}</td>
           <td><strong>${htmlSafe(item.display_name || "")}</strong></td>
           <td>${htmlSafe(item.phone || "—")}</td>
+          <td>${htmlSafe(item.salon || "—")}</td>
           <td><strong>${htmlSafe(money(Number(item.balance)))}</strong></td>
           <td><button class="secondary-btn compact-action outstanding-customer-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
         </tr>`).join("")}</tbody>
       </table></div>
       <div class="pagination">
         <button class="secondary-btn" type="button" data-outstanding-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
-        <span>${page}</span>
+        <span>${page}${Number.isSafeInteger(totalPages) && totalPages >= page ? ` / ${totalPages}` : ""}</span>
         <button class="secondary-btn" type="button" data-outstanding-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
       </div>` : '<div class="active-treatment-empty">Төлбөрийн үлдэгдэлтэй хэрэглэгч олдсонгүй.</div>';
     panel.querySelectorAll("[data-outstanding-page]").forEach(button => button.addEventListener("click", () => void loadOutstandingCustomerPage(panel, Number(button.dataset.outstandingPage))));
