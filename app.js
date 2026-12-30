@@ -8445,7 +8445,7 @@ function applyActiveAccount(account = {}) {
     salon: String(account.salon || account.salon_name || "")
   };
   if (activeAccount.role === "salon" && !activeAccount.salon) activeAccount.salon = state.salons[0]?.name || "";
-  if (["incompleteServiceTab", "servedCustomerTab"].some(id => document.getElementById(id)?.getAttribute?.("aria-selected") === "true")
+  if (["incompleteServiceTab", "servedCustomerTab", "outstandingCustomerTab"].some(id => document.getElementById(id)?.getAttribute?.("aria-selected") === "true")
     && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) resetIncompleteServiceTab();
   if (activeView === "friendDiscountHistory" && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) {
     resetFriendDiscountHistory();
@@ -10016,22 +10016,24 @@ async function loadCustomerDirectory({ silent = false } = {}) {
 let incompleteServiceGeneration = 0;
 const incompleteServiceRequests = new Map();
 let servedCustomerGeneration = 0;
+let outstandingCustomerGeneration = 0;
 let serviceCustomerQuery = "";
 
 function selectCustomerServiceTab(selected = "currentServiceTab") {
   incompleteServiceGeneration++;
   servedCustomerGeneration++;
+  outstandingCustomerGeneration++;
   const current = selected === "currentServiceTab";
   serviceCustomerQuery = "";
   const filters = document.getElementById("serviceCustomerFilters");
-  filters?.classList.toggle("hidden", current);
+  filters?.classList.toggle("hidden", current || selected === "outstandingCustomerTab");
   if (filters) {
     // Set values directly; a contained reset event is the user's search action.
     for (const field of filters.querySelectorAll("input, select")) field.value = field.tagName === "SELECT" ? "all" : "";
     filters.querySelector("[role=status]").textContent = "";
     for (const field of filters.querySelectorAll("select")) syncNativeSelectProxy(field);
   }
-  for (const [tabId, panelId] of [["incompleteServiceTab", "incompleteServicePanel"], ["servedCustomerTab", "servedCustomerPanel"]]) {
+  for (const [tabId, panelId] of [["incompleteServiceTab", "incompleteServicePanel"], ["servedCustomerTab", "servedCustomerPanel"], ["outstandingCustomerTab", "outstandingCustomerPanel"]]) {
     const panel = document.getElementById(panelId);
     panel?.classList.toggle("hidden", tabId !== selected);
     if (tabId !== selected) panel?.replaceChildren();
@@ -10039,7 +10041,7 @@ function selectCustomerServiceTab(selected = "currentServiceTab") {
   for (const id of ["activeTreatmentStrip", "customerInlineForm", "customerDirectoryPanel"]) {
     document.getElementById(id)?.classList.toggle("hidden", !current);
   }
-  for (const id of ["currentServiceTab", "incompleteServiceTab", "servedCustomerTab"]) {
+  for (const id of ["currentServiceTab", "incompleteServiceTab", "servedCustomerTab", "outstandingCustomerTab"]) {
     const isSelected = id === selected;
     const tab = document.getElementById(id);
     tab?.classList.toggle("active", isSelected);
@@ -10059,10 +10061,12 @@ function bindCustomerServiceTabs() {
   const current = tabs.querySelector("#currentServiceTab");
   const incomplete = tabs.querySelector("#incompleteServiceTab");
   const served = tabs.querySelector("#servedCustomerTab");
+  const outstanding = tabs.querySelector("#outstandingCustomerTab");
   const panel = document.getElementById("incompleteServicePanel");
   const servedPanel = document.getElementById("servedCustomerPanel");
+  const outstandingPanel = document.getElementById("outstandingCustomerPanel");
   const filters = document.getElementById("serviceCustomerFilters");
-  const tabList = [current, incomplete, served].filter(Boolean);
+  const tabList = [current, incomplete, served, outstanding].filter(Boolean);
   const runSearch = () => {
     if (servedPanel && !servedPanel.classList.contains("hidden")) void loadServedCustomerPage(servedPanel, 1);
     else if (!panel.classList.contains("hidden")) void loadIncompleteServicePage(panel, 1);
@@ -10105,6 +10109,11 @@ function bindCustomerServiceTabs() {
     if (!servedPanel || !servedPanel.classList.contains("hidden")) return;
     selectCustomerServiceTab("servedCustomerTab");
     void loadServedCustomerPage(servedPanel, 1);
+  });
+  outstanding?.addEventListener("click", () => {
+    if (!outstandingPanel || !outstandingPanel.classList.contains("hidden")) return;
+    selectCustomerServiceTab("outstandingCustomerTab");
+    void loadOutstandingCustomerPage(outstandingPanel, 1);
   });
   tabs.addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -10201,6 +10210,47 @@ async function loadServedCustomerPage(panel, page) {
     panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
     panel.querySelector("[role=status]").textContent = error.message || "Жагсаалт ачаалсангүй.";
     panel.querySelector("button").addEventListener("click", () => void loadServedCustomerPage(panel, page));
+  }
+}
+
+async function loadOutstandingCustomerPage(panel, page) {
+  const generation = ++outstandingCustomerGeneration;
+  panel.innerHTML = '<div class="active-treatment-empty" role="status">Төлбөрийн үлдэгдлийг уншиж байна…</div>';
+  const stillActive = () => generation === outstandingCustomerGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
+  try {
+    const result = await serverApi(`customer-outstanding-balances.php?page=${page}`);
+    if (!stillActive()) return;
+    const items = Array.isArray(result.items) ? result.items : [];
+    if (!items.length && page > 1) return loadOutstandingCustomerPage(panel, 1);
+    panel.innerHTML = items.length ? `
+      <div class="table-wrap"><table aria-label="Төлбөрийн үлдэгдэлтэй хэрэглэгчид">
+        <thead><tr><th>Эхэлж орсон огноо</th><th>Хэрэглэгч</th><th>Утас</th><th>Төлөх үлдэгдэл</th><th></th></tr></thead>
+        <tbody>${items.map(item => `<tr>
+          <td>${htmlSafe(item.first_date || "—")}${item.first_time ? ` <small>${htmlSafe(item.first_time)}</small>` : ""}</td>
+          <td><strong>${htmlSafe(item.display_name || "")}</strong></td>
+          <td>${htmlSafe(item.phone || "—")}</td>
+          <td><strong>${htmlSafe(money(Number(item.balance)))}</strong></td>
+          <td><button class="secondary-btn compact-action outstanding-customer-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+      <div class="pagination">
+        <button class="secondary-btn" type="button" data-outstanding-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
+        <span>${page}</span>
+        <button class="secondary-btn" type="button" data-outstanding-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
+      </div>` : '<div class="active-treatment-empty">Төлбөрийн үлдэгдэлтэй хэрэглэгч олдсонгүй.</div>';
+    panel.querySelectorAll("[data-outstanding-page]").forEach(button => button.addEventListener("click", () => void loadOutstandingCustomerPage(panel, Number(button.dataset.outstandingPage))));
+    panel.querySelectorAll(".outstanding-customer-detail").forEach(button => button.addEventListener("click", () => {
+      const id = Number(button.dataset.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
+      state.selectedCustomerId = id;
+      setView("profile");
+    }));
+  } catch (error) {
+    if (!stillActive()) return;
+    panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
+    panel.querySelector("[role=status]").textContent = error.message || "Жагсаалт ачаалсангүй.";
+    panel.querySelector("button").addEventListener("click", () => void loadOutstandingCustomerPage(panel, page));
   }
 }
 
