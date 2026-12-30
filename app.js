@@ -47,6 +47,7 @@ let smsHistoryPagination = { page: 1, pageSize: 100, pageCount: 1, total: 0 };
 let localStateMutationVersion = 0;
 let localStateSaveTimer = null;
 let saveContextView = "";
+let customerListProfile = null;
 let persistedStateCacheVersion = -1;
 let persistedStateCache = null;
 let persistedStateCacheJson = "";
@@ -1797,7 +1798,7 @@ function applyServerData(data = {}, { partial = false } = {}) {
   const pendingSections = new Set();
   const pendingCustomersApplied = applyPendingCustomerProfileUpdates(state);
   const pendingPaymentsApplied = applyPendingPaymentMutations(state);
-  if (activeView === "profile" && selectedCustomerId && state.customers.some(customer => Number(customer.id) === selectedCustomerId && !customer.deleted)) {
+  if (isCustomerProfileVisible() && selectedCustomerId && state.customers.some(customer => Number(customer.id) === selectedCustomerId && !customer.deleted)) {
     state.selectedCustomerId = selectedCustomerId;
   }
   if (pendingCustomersApplied) {
@@ -8022,6 +8023,11 @@ function renderParticipationHistory(kind, refresh = false) {
 }
 
 function setView(name) {
+  if (customerListProfile) {
+    const requestedProfileId = state.selectedCustomerId;
+    closeCustomerListProfile({ updateRow: false, restoreFocus: false });
+    if (name === "profile") state.selectedCustomerId = requestedProfileId;
+  }
   releaseDiagnosisCameraSession();
   const adminViews = ["settingsCatalog", "branches", "settingsResults", "settingsServices", "settingsPricing", "groups", "settingsUsers", "settingsDatabase", "temporaryRepair", "smsCampaigns", "settingsSms", "settingsGeneral", "audit"];
   const requestedScheduleSection = name === "settingsHolidays" ? "holidays" : null;
@@ -8446,7 +8452,10 @@ function applyActiveAccount(account = {}) {
   };
   if (activeAccount.role === "salon" && !activeAccount.salon) activeAccount.salon = state.salons[0]?.name || "";
   if (["incompleteServiceTab", "servedCustomerTab", "outstandingCustomerTab"].some(id => document.getElementById(id)?.getAttribute?.("aria-selected") === "true")
-    && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) resetIncompleteServiceTab();
+    && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) {
+    if (customerListProfile) closeCustomerListProfile({ updateRow: false, restoreFocus: false });
+    resetIncompleteServiceTab();
+  }
   if (activeView === "friendDiscountHistory" && previousScope !== JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.salon])) {
     resetFriendDiscountHistory();
     renderFriendDiscountHistory();
@@ -10036,7 +10045,10 @@ function selectCustomerServiceTab(selected = "currentServiceTab") {
   for (const [tabId, panelId] of [["incompleteServiceTab", "incompleteServicePanel"], ["servedCustomerTab", "servedCustomerPanel"], ["outstandingCustomerTab", "outstandingCustomerPanel"]]) {
     const panel = document.getElementById(panelId);
     panel?.classList.toggle("hidden", tabId !== selected);
-    if (tabId !== selected) panel?.replaceChildren();
+    if (tabId !== selected && panel) {
+      if (panel.style) panel.style.minHeight = "";
+      panel.replaceChildren();
+    }
   }
   for (const id of ["activeTreatmentStrip", "customerInlineForm", "customerDirectoryPanel"]) {
     document.getElementById(id)?.classList.toggle("hidden", !current);
@@ -10174,6 +10186,7 @@ async function loadIncompleteServicePage(panel, page) {
 
 async function loadServedCustomerPage(panel, page) {
   const generation = ++servedCustomerGeneration;
+  if (panel.style) panel.style.minHeight = "";
   panel.innerHTML = '<div class="active-treatment-empty" role="status">Үйлчилгээнд орсон хэрэглэгчдийг уншиж байна…</div>';
   const stillActive = () => generation === servedCustomerGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
   try {
@@ -10185,13 +10198,7 @@ async function loadServedCustomerPage(panel, page) {
     panel.innerHTML = items.length ? `
       <div class="table-wrap"><table aria-label="Үйлчилгээгээ дуусгасан хэрэглэгчид">
         <thead><tr><th>Орсон огноо, цаг</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Ажилтан</th><th></th></tr></thead>
-        <tbody>${items.map(item => `<tr>
-          <td>${htmlSafe(item.service_day || "—")}${item.started_at ? ` <small>${htmlSafe(String(item.started_at).slice(11, 16))}</small>` : ""}</td>
-          <td><strong>${htmlSafe(item.display_name || "")}</strong> <small>${htmlSafe(item.phone || "")}</small></td>
-          <td>${htmlSafe(item.title || "—")}${item.kind === "course" && Number(item.visit_number) > 0 ? ` <small>· ${Number(item.visit_number)}-р оролт</small>` : ""}</td>
-          <td>${htmlSafe(item.salon || "—")}</td><td>${htmlSafe(item.staff_name || "—")}</td>
-          <td><button class="secondary-btn compact-action served-customer-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
-        </tr>`).join("")}</tbody>
+        <tbody>${items.map(servedCustomerRowMarkup).join("")}</tbody>
       </table></div>
       <div class="pagination">
         <button class="secondary-btn" type="button" data-served-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
@@ -10199,13 +10206,7 @@ async function loadServedCustomerPage(panel, page) {
         <button class="secondary-btn" type="button" data-served-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
       </div>` : '<div class="active-treatment-empty">Үйлчилгээгээ дуусгасан хэрэглэгч олдсонгүй.</div>';
     panel.querySelectorAll("[data-served-page]").forEach(button => button.addEventListener("click", () => void loadServedCustomerPage(panel, Number(button.dataset.servedPage))));
-    panel.querySelectorAll(".served-customer-detail").forEach(button => button.addEventListener("click", () => {
-      const id = Number(button.dataset.id);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
-      state.selectedCustomerId = id;
-      setView("profile");
-    }));
+    bindCustomerListProfileRows(panel, panel, "served", serviceCustomerQuery);
   } catch (error) {
     if (!stillActive()) return;
     panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
@@ -10216,6 +10217,7 @@ async function loadServedCustomerPage(panel, page) {
 
 async function loadOutstandingCustomerPage(panel, page) {
   const generation = ++outstandingCustomerGeneration;
+  if (panel.style) panel.style.minHeight = "";
   panel.innerHTML = '<div class="active-treatment-empty" role="status">Төлбөрийн үлдэгдлийг уншиж байна…</div>';
   const stillActive = () => generation === outstandingCustomerGeneration && activeView === "customers" && panel.isConnected && !panel.classList.contains("hidden");
   try {
@@ -10227,14 +10229,7 @@ async function loadOutstandingCustomerPage(panel, page) {
     panel.innerHTML = items.length ? `
       <div class="table-wrap"><table aria-label="Төлбөрийн үлдэгдэлтэй хэрэглэгчид">
         <thead><tr><th>Эхэлж орсон огноо</th><th>Хэрэглэгч</th><th>Утас</th><th>Салбар</th><th>Төлөх үлдэгдэл</th><th></th></tr></thead>
-        <tbody>${items.map(item => `<tr>
-          <td>${htmlSafe(item.first_date || "—")}${item.first_time ? ` <small>${htmlSafe(item.first_time)}</small>` : ""}</td>
-          <td><strong>${htmlSafe(item.display_name || "")}</strong></td>
-          <td>${htmlSafe(item.phone || "—")}</td>
-          <td>${htmlSafe(item.salon || "—")}</td>
-          <td><strong>${htmlSafe(money(Number(item.balance)))}</strong></td>
-          <td><button class="secondary-btn compact-action outstanding-customer-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
-        </tr>`).join("")}</tbody>
+        <tbody>${items.map(outstandingCustomerRowMarkup).join("")}</tbody>
       </table></div>
       <div class="pagination">
         <button class="secondary-btn" type="button" data-outstanding-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
@@ -10242,18 +10237,163 @@ async function loadOutstandingCustomerPage(panel, page) {
         <button class="secondary-btn" type="button" data-outstanding-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
       </div>` : '<div class="active-treatment-empty">Төлбөрийн үлдэгдэлтэй хэрэглэгч олдсонгүй.</div>';
     panel.querySelectorAll("[data-outstanding-page]").forEach(button => button.addEventListener("click", () => void loadOutstandingCustomerPage(panel, Number(button.dataset.outstandingPage))));
-    panel.querySelectorAll(".outstanding-customer-detail").forEach(button => button.addEventListener("click", () => {
-      const id = Number(button.dataset.id);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
-      state.selectedCustomerId = id;
-      setView("profile");
-    }));
+    bindCustomerListProfileRows(panel, panel, "outstanding", "");
   } catch (error) {
     if (!stillActive()) return;
     panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
     panel.querySelector("[role=status]").textContent = error.message || "Жагсаалт ачаалсангүй.";
     panel.querySelector("button").addEventListener("click", () => void loadOutstandingCustomerPage(panel, page));
+  }
+}
+
+function servedCustomerRowMarkup(item) {
+  return `<tr data-customer-id="${htmlSafe(String(item.customer_id))}">
+    <td>${htmlSafe(item.service_day || "—")}${item.started_at ? ` <small>${htmlSafe(String(item.started_at).slice(11, 16))}</small>` : ""}</td>
+    <td><strong>${htmlSafe(item.display_name || "")}</strong> <small>${htmlSafe(item.phone || "")}</small></td>
+    <td>${htmlSafe(item.title || "—")}${item.kind === "course" && Number(item.visit_number) > 0 ? ` <small>· ${Number(item.visit_number)}-р оролт</small>` : ""}</td>
+    <td>${htmlSafe(item.salon || "—")}</td><td>${htmlSafe(item.staff_name || "—")}</td>
+    <td><button class="secondary-btn compact-action served-customer-detail" type="button">Дэлгэрэнгүй</button></td>
+  </tr>`;
+}
+
+function outstandingCustomerRowMarkup(item) {
+  return `<tr data-customer-id="${htmlSafe(String(item.customer_id))}" data-salon="${htmlSafe(item.salon || "")}">
+    <td>${htmlSafe(item.first_date || "—")}${item.first_time ? ` <small>${htmlSafe(item.first_time)}</small>` : ""}</td>
+    <td><strong>${htmlSafe(item.display_name || "")}</strong></td>
+    <td>${htmlSafe(item.phone || "—")}</td><td>${htmlSafe(item.salon || "—")}</td>
+    <td><strong>${htmlSafe(money(Number(item.balance)))}</strong></td>
+    <td><button class="secondary-btn compact-action outstanding-customer-detail" type="button">Дэлгэрэнгүй</button></td>
+  </tr>`;
+}
+
+function isCustomerProfileVisible() {
+  return activeView === "profile" || Boolean(customerListProfile);
+}
+
+function bindCustomerListProfileRows(root, panel, kind, query) {
+  root.querySelectorAll(".served-customer-detail, .outstanding-customer-detail").forEach(button => {
+    button.addEventListener("click", () => void openCustomerListProfile(button, panel, kind, query));
+  });
+}
+
+function customerListProfileHasChildDialog() {
+  return actionCodeDialogOpen || Boolean(document.querySelector("#modalBackdrop.open, .visit-signature-overlay"));
+}
+
+async function openCustomerListProfile(button, panel, kind, query) {
+  const id = Number(button.closest("tr")?.dataset.customerId);
+  if (!Number.isSafeInteger(id) || id <= 0 || customerListProfile || activeView !== "customers") return;
+  const overlay = document.getElementById("customerListProfileOverlay");
+  const host = document.getElementById("customerListProfileContent");
+  const close = document.getElementById("customerListProfileClose");
+  const heading = document.getElementById("customerListProfileTitle");
+  const profile = virtualViews.get("profile")?.element;
+  const shell = profile?.querySelector("#profileShell");
+  const background = document.getElementById("customersView");
+  if (!overlay || !host || !close || !heading || !shell || !background) return;
+
+  const view = {
+    id, panel, kind, query, button, overlay, profile, background,
+    previousId: state.selectedCustomerId, previousSaveContext: saveContextView,
+    previousInert: background.inert, mutationVersion: localStateMutationVersion,
+    rows: [...panel.querySelectorAll(`tr[data-customer-id="${id}"]`)]
+  };
+  customerListProfile = view;
+  state.selectedCustomerId = id;
+  saveContextView = "profile";
+  clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
+  heading.textContent = "Хэрэглэгчийн дэлгэрэнгүй";
+  shell.innerHTML = '<div class="empty-state" role="status">Хэрэглэгчийн мэдээлэл ачаалж байна…</div>';
+  host.append(profile);
+  profile.classList.add("active");
+  overlay.hidden = false;
+  overlay.querySelector(".customer-list-profile-dialog").scrollTop = 0;
+  background.inert = true;
+  close.onclick = () => { if (!customerListProfileHasChildDialog()) closeCustomerListProfile(); };
+  view.onKeydown = event => {
+    if (customerListProfileHasChildDialog()) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeCustomerListProfile();
+    } else if (event.key === "Tab") {
+      const focusable = [...overlay.querySelectorAll("button, input, textarea, select, a[href], [tabindex]")]
+        .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
+      const first = focusable[0], last = focusable.at(-1);
+      if (!first) return;
+      if (!overlay.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  };
+  document.addEventListener("keydown", view.onKeydown);
+  close.focus({ preventScroll: true });
+  try {
+    if (!IS_LOCAL_RUNTIME) {
+      if (!serverViewSectionsLoaded("profile")) await refreshServerStateForView("profile");
+      if (customerListProfile !== view) return;
+      if (!serverViewSectionsLoaded("profile")) throw new Error("Үйлчилгээний тохиргоог ачаалсангүй.");
+      if (profileDirectoryLoading) await profileDirectoryLoading.catch(() => {});
+      if (customerListProfile !== view) return;
+      await loadProfileDirectory(id, { silent: true });
+    }
+    if (customerListProfile === view) {
+      heading.textContent = state.customers.find(customer => Number(customer.id) === id)?.name || "Хэрэглэгчийн дэлгэрэнгүй";
+      renderProfile();
+    }
+  } catch (error) {
+    if (customerListProfile === view) shell.innerHTML = `<div class="empty-state" role="alert">${htmlSafe(error.message || "Дэлгэрэнгүй ачаалсангүй.")}</div>`;
+  }
+}
+
+function closeCustomerListProfile({ updateRow = true, restoreFocus = true } = {}) {
+  const view = customerListProfile;
+  if (!view) return;
+  customerListProfile = null;
+  document.removeEventListener("keydown", view.onKeydown);
+  releaseDiagnosisCameraSession();
+  document.body.classList.remove("signature-modal-open");
+  clearCustomerUiState(state.customers.find(customer => Number(customer.id) === view.id));
+  view.profile.classList.remove("active");
+  view.profile.remove();
+  view.overlay.hidden = true;
+  view.background.inert = view.previousInert;
+  state.selectedCustomerId = view.previousId;
+  saveContextView = view.previousSaveContext;
+  if (restoreFocus && view.button.isConnected) view.button.focus({ preventScroll: true });
+  if (updateRow && (view.dirty || localStateMutationVersion !== view.mutationVersion)) void refreshCustomerListProfileRows(view);
+}
+
+async function refreshCustomerListProfileRows(view) {
+  const visible = () => activeView === "customers" && view.panel.isConnected && !view.panel.classList.contains("hidden")
+    && view.rows.some(row => view.panel.contains(row));
+  try {
+    if (!visible() || IS_LOCAL_RUNTIME || !await waitForServerWritesToSettle() || !visible()) return;
+    const endpoint = view.kind === "served" ? "customer-served-today.php" : "customer-outstanding-balances.php";
+    const result = await serverApi(`${endpoint}?page=1&customerId=${view.id}${view.query}`);
+    if (!visible() || !Array.isArray(result.items)) return;
+    view.panel.style.minHeight = `${view.panel.offsetHeight}px`;
+    for (const row of view.rows) {
+      if (!view.panel.contains(row)) continue;
+      const item = result.items.find(item => Number(item.customer_id) === view.id &&
+        (view.kind === "served" || (item.salon || "") === row.dataset.salon));
+      if (!item) {
+        // Keep the page height stable when the current/last visible row is removed.
+        const focused = row.contains(document.activeElement);
+        row.remove();
+        if (focused) document.querySelector(view.kind === "served" ? "#servedCustomerTab" : "#outstandingCustomerTab")?.focus({ preventScroll: true });
+        continue;
+      }
+      const template = document.createElement("template");
+      template.innerHTML = view.kind === "served" ? servedCustomerRowMarkup(item) : outstandingCustomerRowMarkup(item);
+      const replacement = template.content.firstElementChild;
+      const focused = row.contains(document.activeElement);
+      bindCustomerListProfileRows(replacement, view.panel, view.kind, view.query);
+      row.replaceWith(replacement);
+      if (focused) replacement.querySelector("button")?.focus({ preventScroll: true });
+    }
+  } catch {
+    if (visible()) showToast("Жагсаалтын мөрийг шинэчилж чадсангүй.", "error");
   }
 }
 
@@ -12364,7 +12504,8 @@ function bindFriendDiscount(form, customer, item, review) {
           invalidatePerformanceData();
           invalidateCustomerDerivedData();
         }
-        if (activeView === "profile" && Number(state.selectedCustomerId) === selectedCustomerId) {
+        if (customerListProfile?.id === selectedCustomerId) customerListProfile.dirty = true;
+        if (isCustomerProfileVisible() && Number(state.selectedCustomerId) === selectedCustomerId) {
           if (!IS_LOCAL_RUNTIME) {
             try {
               if (profileDirectoryLoading) await profileDirectoryLoading;
@@ -14006,7 +14147,7 @@ async function loadProfileDirectory(customerId, { silent = false } = {}) {
       const result = await serverApi(`customer-detail.php?id=${encodeURIComponent(requestedId)}`);
       if (Number(state.selectedCustomerId || rememberedProfileCustomerId() || 0) !== requestedId) {
         queueMicrotask(() => {
-          if (activeView === "profile") renderProfile();
+          if (isCustomerProfileVisible()) renderProfile();
         });
         return null;
       }
@@ -14035,7 +14176,7 @@ async function loadProfileDirectory(customerId, { silent = false } = {}) {
       profileDirectoryCustomerRevision = Math.max(0, Number(result.sectionRevisions?.customers) || 0);
       profileDirectoryGroupRevision = Math.max(0, Number(result.sectionRevisions?.customerGroups) || 0);
       profileDirectoryLoadedCustomerId = requestedId;
-      if (activeView === "profile") renderProfile();
+      if (isCustomerProfileVisible()) renderProfile();
       return result.customer || null;
     } catch (error) {
       profileDirectoryLoadedCustomerId = 0;
@@ -14283,7 +14424,7 @@ function renderProfile() {
             return;
           }
           profile = selectedCustomer();
-          if (!profile || String(profile.id) !== String(customer.id) || activeView !== "profile") return;
+          if (!profile || String(profile.id) !== String(customer.id) || !isCustomerProfileVisible()) return;
           item = profile.serviceHistory?.find(row => String(row.id) === id && !row.deleted && !row.deletedAt);
           if (!item) return;
         } finally {

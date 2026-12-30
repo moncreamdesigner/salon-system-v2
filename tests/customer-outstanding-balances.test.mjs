@@ -61,7 +61,7 @@ test("the balance query sums only positive open balances in scope, then orders b
   assert.match(api, /v\.salon = d\.salon/);
   assert.match(api, /c\.archived = 0/);
   assert.match(api, /SUM\(\$balance\) AS balance[\s\S]*WHERE \$balance > 0[\s\S]*transferClosed/);
-  assert.match(api, /\$serviceScope\s+GROUP BY s\.customer_id, s\.salon/);
+  assert.match(api, /\$serviceScope\$customerScope\s+GROUP BY s\.customer_id, s\.salon/);
   assert.match(api, /LEFT JOIN first_visits f ON f\.customer_id = d\.customer_id AND f\.salon = d\.salon/);
   assert.match(api, /COUNT\(\*\) OVER \(\) AS matched_count/);
   assert.match(api, /'totalPages' => \$totalPages/);

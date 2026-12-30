@@ -10727,6 +10727,45 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   display: none;
 }
 
+.customer-list-profile-overlay:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding: clamp(8px, 2vw, 24px);
+  background: rgba(31, 36, 31, .32);
+}
+
+.customer-list-profile-dialog {
+  width: min(1200px, 100%);
+  max-height: calc(100dvh - 2 * clamp(8px, 2vw, 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+}
+
+.customer-list-profile-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.customer-list-profile-head h2 { margin: 0; font-size: 16px; }
+#customerListProfileContent { padding: 12px; }
+#customerListProfileContent .profile-content-grid > * { min-width: 0; }
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

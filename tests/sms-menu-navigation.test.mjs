@@ -18,7 +18,7 @@ test("SMS keeps the admin submenu open like sibling settings without changing it
   const nodes = { settingsSubmenu: submenu, settingsToggle: toggle, sidebar };
   let admin = true;
   const c = vm.createContext({
-    activeView: "bookings", saveContextView: "bookings", state: { customers: [], customerGroups: [] }, retiredViews: new Set(),
+    activeView: "bookings", saveContextView: "bookings", customerListProfile: null, state: { customers: [], customerGroups: [] }, retiredViews: new Set(),
     isAdminAccount: () => admin, releaseDiagnosisCameraSession() {}, stopSmsCampaignPolling() {}, releaseRenderedView() {}, resetIncomingViewState() {},
     ACTIVE_VIEW_SESSION_KEY: "view", ACTIVE_CUSTOMER_SESSION_KEY: "customer", sessionStorage: { setItem() {}, removeItem() {} },
     mountOnlyView() {}, showServerViewLoader() {}, IS_LOCAL_RUNTIME: false, serverStorageReady: false, showToast() {},

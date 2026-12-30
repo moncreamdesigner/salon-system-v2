@@ -13,6 +13,10 @@ $pdo = db();
 if (!entity_projection_ready($pdo)) json_response(['ok' => false, 'message' => 'Төлбөрийн жагсаалт хараахан бэлэн биш байна.'], 503);
 
 $pageSize = 30;
+$customerId = $_GET['customerId'] ?? '';
+if (!is_string($customerId) || ($customerId !== '' && !preg_match('/^[1-9][0-9]{0,15}$/D', $customerId))) {
+    json_response(['ok' => false, 'message' => 'Хэрэглэгчийн дугаар буруу байна.'], 422);
+}
 $page = max(1, min(10000, (int)($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $pageSize;
 $limit = $pageSize;
@@ -22,6 +26,7 @@ $value = static fn(string $table, string $field): string =>
 $live = static fn(string $table): string => "COALESCE({$value($table, 'deleted')}, '') IN ('','0','false')
     AND COALESCE({$value($table, 'deletedAt')}, '') IN ('','0','false')";
 $serviceScope = $branch ? ' AND s.salon = ?' : '';
+$customerScope = $customerId !== '' ? ' AND c.customer_id = ?' : '';
 $legacySalon = "COALESCE({$value('c', 'currentTreatment.salon')}, c.registered_salon, '')";
 $legacyScope = $branch ? " AND $legacySalon = ?" : '';
 $timestamp = static function (string $table) use ($value): string {
@@ -39,12 +44,12 @@ $sql = "WITH debts AS (
     FROM app_service_entities s
     JOIN app_customer_entities c ON c.customer_id = s.customer_id AND c.archived = 0
     WHERE $balance > 0 AND {$live('s')}
-      AND COALESCE({$value('s', 'transferClosed')}, '') IN ('','0','false')$serviceScope
+      AND COALESCE({$value('s', 'transferClosed')}, '') IN ('','0','false')$serviceScope$customerScope
     GROUP BY s.customer_id, s.salon
     UNION ALL
     SELECT c.customer_id, $legacySalon AS salon, $legacyBalance AS balance, NULL AS first_balance_day
     FROM app_customer_entities c
-    WHERE c.archived = 0 AND $legacyBalance > 0$legacyScope
+    WHERE c.archived = 0 AND $legacyBalance > 0$legacyScope$customerScope
       AND NOT EXISTS (SELECT 1 FROM app_service_entities h WHERE h.customer_id = c.customer_id)
 ), visits AS (
     SELECT s.customer_id, d.salon, s.service_date AS visit_day, {$timestamp('s')} AS stamp
@@ -73,7 +78,8 @@ LEFT JOIN first_visits f ON f.customer_id = d.customer_id AND f.salon = d.salon
 ORDER BY f.first_visit IS NULL, f.first_visit, d.first_balance_day IS NULL, d.first_balance_day, d.customer_id, d.salon
 LIMIT $limit OFFSET $offset";
 $query = $pdo->prepare($sql);
-$query->execute($branch ? [$salon, $salon, $today, $today] : [$today, $today]);
+$scopeParams = [...($branch ? [$salon] : []), ...($customerId !== '' ? [$customerId] : [])];
+$query->execute([...$scopeParams, ...$scopeParams, $today, $today]);
 $items = $query->fetchAll(PDO::FETCH_ASSOC);
 $totalPages = intdiv((int)($items[0]['matched_count'] ?? 0) + $pageSize - 1, $pageSize);
 foreach ($items as &$item) {

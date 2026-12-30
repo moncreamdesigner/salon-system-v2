@@ -18,6 +18,14 @@ $today = $now->format('Y-m-d');
 $filters = customer_service_filters($_GET);
 if ($filters === null) json_response(['ok' => false, 'message' => 'Хайлтын огноо эсвэл утгыг шалгана уу.'], 422);
 [$customerFilter, $customerParams] = customer_service_customer_conditions($filters, $today, $branch ? $salon : '');
+$customerId = $_GET['customerId'] ?? '';
+if (!is_string($customerId) || ($customerId !== '' && !preg_match('/^[1-9][0-9]{0,15}$/D', $customerId))) {
+    json_response(['ok' => false, 'message' => 'Хэрэглэгчийн дугаар буруу байна.'], 422);
+}
+if ($customerId !== '') {
+    $customerFilter .= ' AND c.customer_id = ?';
+    $customerParams[] = $customerId;
+}
 [$singleDateFilter, $dateParams] = customer_service_date_conditions($filters, 's.service_date');
 [$visitDateFilter] = customer_service_date_conditions($filters, 'v.visit_date');
 $pageSize = 30;
