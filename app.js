@@ -10157,25 +10157,14 @@ async function loadIncompleteServicePage(panel, page) {
     const totalPages = Number(result.totalPages);
     panel.innerHTML = `
       ${items.length ? `<div class="table-wrap"><table><thead><tr><th>Нээсэн огноо</th><th>Хэрэглэгч</th><th>Үйлчилгээ</th><th>Салбар</th><th>Явц</th><th></th></tr></thead><tbody>
-      ${items.map(item => `<tr>
-        <td>${htmlSafe(item.opened || "—")}</td><td><strong>${htmlSafe(item.display_name)}</strong> <small>${htmlSafe(item.phone)}</small></td>
-        <td>${htmlSafe(item.title)}</td><td>${htmlSafe(item.salon || "—")}</td>
-        <td>${Number(item.pending) === 1 ? "Урьдчилж төлсөн · үйлчилгээ хүлээж байна" : `${Number(item.done)}/${Number(item.target)} оролт`}</td>
-        <td><button class="secondary-btn compact-action incomplete-service-detail" type="button" data-id="${htmlSafe(String(item.customer_id))}">Дэлгэрэнгүй</button></td>
-      </tr>`).join("")}</tbody></table></div>` : '<div class="active-treatment-empty">Дутуу үйлчилгээ олдсонгүй.</div>'}
+      ${items.map(incompleteServiceRowMarkup).join("")}</tbody></table></div>` : '<div class="active-treatment-empty">Дутуу үйлчилгээ олдсонгүй.</div>'}
       ${items.length ? `<div class="pagination">
         <button class="secondary-btn" type="button" data-service-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Өмнөх</button>
         <span>${page}${Number.isSafeInteger(totalPages) && totalPages >= page ? ` / ${totalPages}` : ""}</span>
         <button class="secondary-btn" type="button" data-service-page="${page + 1}" ${result.hasMore ? "" : "disabled"}>Дараах</button>
       </div>` : ""}`;
     panel.querySelectorAll("[data-service-page]").forEach(button => button.addEventListener("click", () => void loadIncompleteServicePage(panel, Number(button.dataset.servicePage))));
-    panel.querySelectorAll(".incomplete-service-detail").forEach(button => button.addEventListener("click", () => {
-      const id = Number(button.dataset.id);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      clearCustomerUiState(state.customers.find(customer => Number(customer.id) === id));
-      state.selectedCustomerId = id;
-      setView("profile");
-    }));
+    bindCustomerListProfileRows(panel, panel, "incomplete", serviceCustomerQuery);
   } catch (error) {
     if (!stillActive()) return;
     panel.innerHTML = '<div class="active-treatment-empty" role="status"></div><button class="secondary-btn" type="button">Дахин унших</button>';
@@ -10246,6 +10235,15 @@ async function loadOutstandingCustomerPage(panel, page) {
   }
 }
 
+function incompleteServiceRowMarkup(item) {
+  return `<tr data-customer-id="${htmlSafe(String(item.customer_id))}" data-service-id="${htmlSafe(String(item.service_id || ""))}">
+    <td>${htmlSafe(item.opened || "—")}</td><td><strong>${htmlSafe(item.display_name || "")}</strong> <small>${htmlSafe(item.phone || "")}</small></td>
+    <td>${htmlSafe(item.title || "—")}</td><td>${htmlSafe(item.salon || "—")}</td>
+    <td>${Number(item.pending) === 1 ? "Урьдчилж төлсөн · үйлчилгээ хүлээж байна" : `${Number(item.done)}/${Number(item.target)} оролт`}</td>
+    <td><button class="secondary-btn compact-action incomplete-service-detail" type="button">Дэлгэрэнгүй</button></td>
+  </tr>`;
+}
+
 function servedCustomerRowMarkup(item) {
   return `<tr data-customer-id="${htmlSafe(String(item.customer_id))}">
     <td>${htmlSafe(item.service_day || "—")}${item.started_at ? ` <small>${htmlSafe(String(item.started_at).slice(11, 16))}</small>` : ""}</td>
@@ -10271,7 +10269,7 @@ function isCustomerProfileVisible() {
 }
 
 function bindCustomerListProfileRows(root, panel, kind, query) {
-  root.querySelectorAll(".served-customer-detail, .outstanding-customer-detail").forEach(button => {
+  root.querySelectorAll(".incomplete-service-detail, .served-customer-detail, .outstanding-customer-detail").forEach(button => {
     button.addEventListener("click", () => void openCustomerListProfile(button, panel, kind, query));
   });
 }
@@ -10369,23 +10367,31 @@ async function refreshCustomerListProfileRows(view) {
     && view.rows.some(row => view.panel.contains(row));
   try {
     if (!visible() || IS_LOCAL_RUNTIME || !await waitForServerWritesToSettle() || !visible()) return;
-    const endpoint = view.kind === "served" ? "customer-served-today.php" : "customer-outstanding-balances.php";
-    const result = await serverApi(`${endpoint}?page=1&customerId=${view.id}${view.query}`);
+    const config = {
+      served: { endpoint: "customer-served-today.php", tab: "#servedCustomerTab", markup: servedCustomerRowMarkup, matches: () => true },
+      outstanding: { endpoint: "customer-outstanding-balances.php", tab: "#outstandingCustomerTab", markup: outstandingCustomerRowMarkup,
+        matches: (item, row) => (item.salon || "") === row.dataset.salon },
+      incomplete: { endpoint: "customer-incomplete-services.php", tab: "#incompleteServiceTab", markup: incompleteServiceRowMarkup,
+        matches: (item, row) => String(item.service_id) === row.dataset.serviceId }
+    }[view.kind];
+    if (!config) return;
+    const serviceScope = view.kind === "incomplete" ? [...new Set(view.rows.map(row => row.dataset.serviceId).filter(Boolean))]
+      .map(id => `&serviceId%5B%5D=${encodeURIComponent(id)}`).join("") : "";
+    const result = await serverApi(`${config.endpoint}?page=1&customerId=${view.id}${view.query}${serviceScope}`);
     if (!visible() || !Array.isArray(result.items)) return;
     view.panel.style.minHeight = `${view.panel.offsetHeight}px`;
     for (const row of view.rows) {
       if (!view.panel.contains(row)) continue;
-      const item = result.items.find(item => Number(item.customer_id) === view.id &&
-        (view.kind === "served" || (item.salon || "") === row.dataset.salon));
+      const item = result.items.find(item => Number(item.customer_id) === view.id && config.matches(item, row));
       if (!item) {
         // Keep the page height stable when the current/last visible row is removed.
         const focused = row.contains(document.activeElement);
         row.remove();
-        if (focused) document.querySelector(view.kind === "served" ? "#servedCustomerTab" : "#outstandingCustomerTab")?.focus({ preventScroll: true });
+        if (focused) document.querySelector(config.tab)?.focus({ preventScroll: true });
         continue;
       }
       const template = document.createElement("template");
-      template.innerHTML = view.kind === "served" ? servedCustomerRowMarkup(item) : outstandingCustomerRowMarkup(item);
+      template.innerHTML = config.markup(item);
       const replacement = template.content.firstElementChild;
       const focused = row.contains(document.activeElement);
       bindCustomerListProfileRows(replacement, view.panel, view.kind, view.query);

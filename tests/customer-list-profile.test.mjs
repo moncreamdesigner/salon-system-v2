@@ -6,7 +6,18 @@ import vm from "node:vm";
 const read = path => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
 const html = read("../index.html");
-const functions = app.slice(app.indexOf("function servedCustomerRowMarkup("), app.indexOf("function renderCustomers()"));
+const css = read("../styles.css");
+const functions = app.slice(app.indexOf("function incompleteServiceRowMarkup("), app.indexOf("function renderCustomers()"));
+
+test("all three lists use the same full screen detail and an accessible X button", () => {
+  assert.match(html, /id="customerListProfileClose"[^>]+aria-label="Хаах"[^>]*>×</);
+  const overlay = css.match(/\.customer-list-profile-overlay:not\(\[hidden\]\)\s*\{([^}]+)\}/)?.[1] || "";
+  assert.match(overlay, /position: fixed;\s*inset: 0;/);
+  assert.doesNotMatch(overlay, /place-items: center|padding:/);
+  for (const kind of ["incomplete", "served", "outstanding"]) {
+    assert.match(app, new RegExp(`bindCustomerListProfileRows\\(panel, panel, "${kind}"`));
+  }
+});
 
 test("closing a list profile restores selection without navigating or reloading the list", () => {
   const effects = [];
@@ -64,10 +75,30 @@ test("a served customer's existing row still qualifies after payment and retains
 test("targeted refresh keeps the server's existing salon restrictions", () => {
   const served = read("../api/customer-served-today.php");
   const balances = read("../api/customer-outstanding-balances.php");
-  for (const source of [served, balances]) {
+  const incomplete = read("../api/customer-incomplete-services.php");
+  for (const source of [served, balances, incomplete]) {
     assert.match(source, /\$user = require_auth\(\)/);
     assert.match(source, /\$user\['salon'\]/);
     assert.match(source, /c\.customer_id = \?/);
     assert.doesNotMatch(source, /\$_GET\[['"]salon/);
   }
+  assert.match(incomplete, /s\.service_id IN/);
+});
+
+test("incomplete popup refresh removes only the closed service, not the customer's other courses", async () => {
+  const effects = [];
+  const newRow = { querySelectorAll: () => [] };
+  const template = { content: { firstElementChild: newRow } };
+  const row = id => ({ dataset: { serviceId: id }, contains: () => false,
+    remove: () => effects.push(`remove ${id}`), replaceWith: () => effects.push(`replace ${id}`) });
+  const panel = { isConnected: true, classList: { contains: () => false }, contains: () => true, style: {}, offsetHeight: 320 };
+  const ctx = vm.createContext({ activeView: "customers", IS_LOCAL_RUNTIME: false, htmlSafe: String,
+    document: { createElement: () => template }, waitForServerWritesToSettle: async () => true,
+    serverApi: async path => { effects.push(path); return { items: [{ customer_id: 7, service_id: "open", title: "Үргэлжилж буй курс" }] }; } });
+  vm.runInContext(functions, ctx);
+  await ctx.refreshCustomerListProfileRows({ id: 7, kind: "incomplete", panel, rows: [row("closed"), row("open")], query: "&from=2026-12-01" });
+  assert.deepEqual(effects, [
+    "customer-incomplete-services.php?page=1&customerId=7&from=2026-12-01&serviceId%5B%5D=closed&serviceId%5B%5D=open",
+    "remove closed", "replace open",
+  ]);
 });

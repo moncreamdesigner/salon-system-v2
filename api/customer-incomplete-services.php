@@ -19,6 +19,27 @@ $filters = customer_service_filters($_GET);
 if ($filters === null) json_response(['ok' => false, 'message' => 'Хайлтын огноо эсвэл утгыг шалгана уу.'], 422);
 $today = (new DateTimeImmutable('today', new DateTimeZone('Asia/Ulaanbaatar')))->format('Y-m-d');
 [$customerFilter, $customerParams] = customer_service_customer_conditions($filters, $today, $branch ? $salon : '');
+$customerId = $_GET['customerId'] ?? '';
+if (!is_string($customerId) || ($customerId !== '' && !preg_match('/^[1-9][0-9]{0,15}$/D', $customerId))) {
+    json_response(['ok' => false, 'message' => 'Хэрэглэгчийн дугаар буруу байна.'], 422);
+}
+if ($customerId !== '') {
+    $customerFilter .= ' AND c.customer_id = ?';
+    $customerParams[] = $customerId;
+}
+$serviceIds = $_GET['serviceId'] ?? [];
+if (!is_array($serviceIds) || count($serviceIds) > 30 || ($serviceIds && $customerId === '')) {
+    json_response(['ok' => false, 'message' => 'Үйлчилгээний мэдээлэл буруу байна.'], 422);
+}
+foreach ($serviceIds as $id) {
+    if (!is_string($id) || $id === '' || strlen($id) > 760 || str_contains($id, "\0")) {
+        json_response(['ok' => false, 'message' => 'Үйлчилгээний мэдээлэл буруу байна.'], 422);
+    }
+}
+if ($serviceIds) {
+    $customerFilter .= ' AND s.service_id IN (' . implode(',', array_fill(0, count($serviceIds), '?')) . ')';
+    array_push($customerParams, ...array_values($serviceIds));
+}
 [$dateFilter, $dateParams] = customer_service_date_conditions($filters, 'x.opened');
 $pageSize = 30;
 $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
@@ -29,7 +50,7 @@ $limit = $pageSize;
 $scope = $branch ? ' AND s.salon = ?' : '';
 $falseValues = "('','null','0','false')";
 $courseKind = "(s.kind = 'course' OR (s.kind = '' AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.title'))) LIKE '%курс%'))";
-$sql = "SELECT x.customer_id, x.display_name, x.phone, x.salon, x.opened, x.title, x.pending, x.target, x.done,
+$sql = "SELECT x.customer_id, x.service_id, x.display_name, x.phone, x.salon, x.opened, x.title, x.pending, x.target, x.done,
        COUNT(*) OVER () AS matched_count
 FROM (
     SELECT s.customer_id, s.service_id, c.display_name, c.phone, s.salon,
